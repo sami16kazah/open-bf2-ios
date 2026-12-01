@@ -8,6 +8,9 @@
 #undef HAVE_FORK1
 #undef HAVE_FORKPTY
 #undef HAVE_OPENPTY
+#undef HAVE_DEV_PTMX
+#undef HAVE_DEV_PTC
+#undef HAVE__GETPTY
 #undef HAVE_EXECV
 #undef HAVE_SYSTEM
 #undef HAVE_POPEN
