@@ -783,3 +783,80 @@ BF2_IOS_EXPORT void bf2IosMouseWheel(int delta)
 }
 
 } // extern "C"
+
+namespace dice {
+namespace hfe {
+
+namespace macos {
+// iOS manages foreground activation through UIKit scenes; no cross-process activation handover.
+void handOverActivation(int) {}
+} // namespace macos
+
+namespace inputscript {
+namespace keys {
+
+namespace {
+struct KeyName { const char* name; unsigned short code; };
+// DirectInput (DIK) scan codes matching DikCodes.swift / BF2 Controls.con.
+const KeyName kKeys[] = {
+    {"escape", 0x01}, {"esc", 0x01},
+    {"1", 0x02}, {"2", 0x03}, {"3", 0x04}, {"4", 0x05}, {"5", 0x06},
+    {"6", 0x07}, {"7", 0x08}, {"8", 0x09}, {"9", 0x0A}, {"0", 0x0B},
+    {"minus", 0x0C}, {"equals", 0x0D}, {"backspace", 0x0E}, {"tab", 0x0F},
+    {"q", 0x10}, {"w", 0x11}, {"e", 0x12}, {"r", 0x13}, {"t", 0x14},
+    {"y", 0x15}, {"u", 0x16}, {"i", 0x17}, {"o", 0x18}, {"p", 0x19},
+    {"leftbracket", 0x1A}, {"rightbracket", 0x1B}, {"enter", 0x1C}, {"return", 0x1C},
+    {"leftctrl", 0x1D}, {"ctrl", 0x1D},
+    {"a", 0x1E}, {"s", 0x1F}, {"d", 0x20}, {"f", 0x21}, {"g", 0x22},
+    {"h", 0x23}, {"j", 0x24}, {"k", 0x25}, {"l", 0x26}, {"semicolon", 0x27},
+    {"apostrophe", 0x28}, {"grave", 0x29}, {"leftshift", 0x2A}, {"shift", 0x2A},
+    {"backslash", 0x2B}, {"z", 0x2C}, {"x", 0x2D}, {"c", 0x2E}, {"v", 0x2F},
+    {"b", 0x30}, {"n", 0x31}, {"m", 0x32}, {"comma", 0x33}, {"period", 0x34},
+    {"slash", 0x35}, {"rightshift", 0x36}, {"leftalt", 0x38}, {"alt", 0x38},
+    {"space", 0x39}, {"capital", 0x3A},
+    {"f1", 0x3B}, {"f2", 0x3C}, {"f3", 0x3D}, {"f4", 0x3E}, {"f5", 0x3F},
+    {"f6", 0x40}, {"f7", 0x41}, {"f8", 0x42}, {"f9", 0x43}, {"f10", 0x44},
+    {"f11", 0x57}, {"f12", 0x58},
+    {"numpadenter", 0x9C}, {"rightctrl", 0x9D}, {"rightalt", 0xB8},
+    {"home", 0xC7}, {"up", 0xC8}, {"arrowup", 0xC8}, {"pageup", 0xC9},
+    {"left", 0xCB}, {"arrowleft", 0xCB}, {"right", 0xCD}, {"arrowright", 0xCD},
+    {"end", 0xCF}, {"down", 0xD0}, {"arrowdown", 0xD0}, {"pagedown", 0xD1},
+    {"insert", 0xD2}, {"delete", 0xD3},
+};
+} // namespace
+
+bool lookup(const std::string& name, unsigned short& code)
+{
+    for (const KeyName& k : kKeys)
+        if (name == k.name) { code = k.code; return true; }
+    return false;
+}
+
+std::u16string controlCharacters(unsigned short code)
+{
+    switch (code) {
+    case 0x1C: return std::u16string(1, u'\r');
+    case 0x0F: return std::u16string(1, u'\t');
+    case 0x01: return std::u16string(1, u'\x1B');
+    case 0x0E: return std::u16string(1, u'\x7F');
+    case 0x9C: return std::u16string(1, u'\x03');
+    default:   return std::u16string();
+    }
+}
+
+bool isModifier(unsigned short code)
+{
+    return code == 0x2A || code == 0x36 || code == 0x1D || code == 0x9D ||
+           code == 0x38 || code == 0xB8 || code == 0x3A;
+}
+
+bool isShift(unsigned short code) { return code == 0x2A || code == 0x36; }
+unsigned short leftShift() { return 0x2A; }
+unsigned short grave()     { return 0x29; }
+unsigned short enter()     { return 0x1C; }
+unsigned short w()         { return 0x11; }
+
+} // namespace keys
+} // namespace inputscript
+} // namespace hfe
+} // namespace dice

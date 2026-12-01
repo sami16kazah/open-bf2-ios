@@ -192,12 +192,11 @@ final class GameViewController: UIViewController {
 
         bf2IosLog("Launching OpenBF2 iOS Metal 3 (\(dims.width)x\(dims.height) @ \(graphicsSettings.targetFps)Hz, mod=\(modName))")
 
-        var cStrings: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) }
-        defer { cStrings.forEach { if let p = $0 { free(p) } } }
+        var cStrings: [UnsafePointer<CChar>?] = args.map { strdup($0).map { UnsafePointer($0) } }
+        defer { cStrings.forEach { if let p = $0 { free(UnsafeMutablePointer(mutating: p)) } } }
 
-        let exitCode: Int32 = cStrings.withUnsafeBufferPointer { buf in
-            let ptr = UnsafeRawPointer(buf.baseAddress!).assumingMemoryBound(to: UnsafePointer<CChar>?.self)
-            return bf2_ios_main(Int32(args.count), ptr)
+        let exitCode: Int32 = cStrings.withUnsafeMutableBufferPointer { buf in
+            bf2_ios_main(Int32(args.count), buf.baseAddress)
         }
 
         bf2IosLog("OpenBF2 exited with status \(exitCode)")
