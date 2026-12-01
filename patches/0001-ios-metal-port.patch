@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index a74642ee..6c054f8e 100644
+index a74642ee..d9268afc 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -38,8 +38,22 @@ if(BF2_FRONTIER_DEFAULT_CONTINUE)
@@ -111,15 +111,27 @@ index a74642ee..6c054f8e 100644
  elseif(APPLE)
      list(APPEND bf2_gamespy_voice_sources "${BF2_EXTERNAL_ROOT}/GameSpy/Voice2/gvOSXAudio.c")
  elseif(BF2_LINUX_CLIENT)
-@@ -949,6 +988,7 @@ if(BF2_LINUX_CLIENT)
+@@ -949,12 +988,15 @@ if(BF2_LINUX_CLIENT)
      target_link_libraries(bf2_gamespy_voice_objects PRIVATE SDL3::SDL3)
  endif()
  target_include_directories(bf2_gamespy_voice_objects PRIVATE
 +    "${BF2_EXTERNAL_ROOT}/GameSpy/Voice2"
      "${BF2_EXTERNAL_ROOT}/speex-1.0.5/include"
      "${BF2_EXTERNAL_ROOT}/speex-1.0.5/include/speex")    # gvSpeex.c includes <speex.h>
- source_group(TREE "${BF2_EXTERNAL_ROOT}"
-@@ -1294,6 +1334,9 @@ if(BF2_BUILD_POSIX)
+-source_group(TREE "${BF2_EXTERNAL_ROOT}"
+-    PREFIX "External"
+-    FILES ${bf2_gamespy_voice_sources}
+-)
++if(NOT BF2_BUILD_IOS)
++    source_group(TREE "${BF2_EXTERNAL_ROOT}"
++        PREFIX "External"
++        FILES ${bf2_gamespy_voice_sources}
++    )
++endif()
+ 
+ # Client ProfileManager uses the stock presence SDK. Source set follows the
+ # upstream gp/gptestc project, excluding its sample and already shared common TUs.
+@@ -1294,6 +1336,9 @@ if(BF2_BUILD_POSIX)
              "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/Code/AidllAbi/aidll-macos.exports")
          set_property(TARGET bf2_aidll APPEND PROPERTY LINK_DEPENDS
              "${CMAKE_CURRENT_SOURCE_DIR}/Code/AidllAbi/aidll-macos.exports")
@@ -129,7 +141,7 @@ index a74642ee..6c054f8e 100644
      else()
          target_link_options(bf2_aidll PRIVATE
              -Wl,--no-undefined
-@@ -2032,9 +2075,18 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+@@ -2032,9 +2077,18 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
          foreach(arch IN LISTS CMAKE_OSX_ARCHITECTURES)
              list(APPEND arch_flags -arch "${arch}")
          endforeach()
@@ -149,7 +161,7 @@ index a74642ee..6c054f8e 100644
                      "-Wl,-force_load,$<TARGET_FILE:${library}>"
                      "-Wl,-unexported_symbols_list,${symbols}"
              DEPENDS "${library}" "$<TARGET_FILE:${library}>" "${symbols}"
-@@ -2145,7 +2197,7 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+@@ -2145,7 +2199,7 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
      target_compile_options(bf2_ffmpeg_bink PRIVATE -O2 -fno-strict-aliasing -fno-math-errno
          -Wno-pointer-sign)
      set_property(TARGET bf2_ffmpeg_bink PROPERTY FOLDER "BF2")
@@ -158,7 +170,7 @@ index a74642ee..6c054f8e 100644
      # [CHOSEN, not recovered] CPU check of the Bink port against reference frames/samples that
      # the local ffmpeg CLI produces from the read-only game content (Code/BF2/External/ffmpeg-bink/README.md).
      add_executable(bf2_bink_decode_test EXCLUDE_FROM_ALL
-@@ -2183,7 +2235,8 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+@@ -2183,7 +2237,8 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
      endif()
      set_property(TARGET bf2_voipserver_client_objects PROPERTY FOLDER "BF2")
  
@@ -168,7 +180,7 @@ index a74642ee..6c054f8e 100644
          "${CMAKE_CURRENT_SOURCE_DIR}/Code/StaticPlugins/StaticPlugins.cpp"
          $<TARGET_OBJECTS:bf2_client_objects>
          $<TARGET_OBJECTS:bf2_voipserver_client_objects>
-@@ -2202,10 +2255,20 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+@@ -2202,10 +2257,20 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
          LINKER_LANGUAGE CXX
          OUTPUT_NAME bf2_client
          RUNTIME_OUTPUT_DIRECTORY "${BF2_DEDICATED_OUTPUT_DIR}"
@@ -189,7 +201,7 @@ index a74642ee..6c054f8e 100644
      if(BF2_LINUX_CLIENT)
          set_target_properties(bf2_client PROPERTIES BUILD_WITH_INSTALL_RPATH FALSE
              BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
-@@ -2250,6 +2313,23 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+@@ -2250,6 +2315,23 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
      endif()
  
      if(BF2_BUILD_MACOS)
@@ -213,7 +225,7 @@ index a74642ee..6c054f8e 100644
      # [CHOSEN, not recovered] The Cocoa host and the GCController poller (package S2.4,
      # docs/macos-s2-4.md): ARC Objective-C++ with the plain-C++ headers the engine includes.
      set(BF2_MACOS_HOST_OBJCXX_SOURCES
-@@ -2323,6 +2403,7 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+@@ -2323,6 +2405,7 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
      add_dependencies(bf2_renddx9_static bf2_vtable_audit)
      add_dependencies(bf2_swiffplayer_static bf2_vtable_audit)
      add_dependencies(bf2_bf2audio_static bf2_vtable_audit)
@@ -221,7 +233,7 @@ index a74642ee..6c054f8e 100644
      else()
          if(TARGET bf2_aidll)
              add_dependencies(bf2_client bf2_aidll)
-@@ -3204,7 +3285,9 @@ add_subdirectory(Code/BF2/Memory)
+@@ -3204,7 +3287,9 @@ add_subdirectory(Code/BF2/Memory)
  # [CHOSEN, not recovered] CPU-only effect pipeline for the macOS renderer facade.
  if(BF2_BUILD_MACOS)
      add_subdirectory(Code/BF2/Platform/Gfx/Effect)
