@@ -19,7 +19,7 @@ Native **iOS 18 / ARM64 / Metal 3** port of **Battlefield 2** (based on [OpenBF2
 - **Full Feature Parity with the Android Port:**
   - **Context-Aware Touch Controls (`FpsPadView`):** 12 live play situations (infantry, skydive, parachute, ladder, dead/spectate, tank, car, gunner, passenger, jet, helicopter, boat), smart AIM (Toggle / Hold / Toggle + Peek), smart RELOAD, hold-to-EXIT confirmation ring for aircraft, expandable SEAT chips (`F1–F8`), WPN slot bar (`1–9`), MORE 5×6 key drawer, commo rose (`Q`/`T`), floating move stick with `RUN LOCK` / `THR LOCK`, flight rate-stick, Dynamic Island safe-area avoidance, and Taptic Engine haptics.
   - **Hardware Controllers & Peripherals:** Native `GCController` support (Xbox, PlayStation DualSense, Backbone USB-C) plus Bluetooth/USB-C keyboard (`UIKey`) and raw mouse (`GCMouse`) support.
-  - **16 / 32 / 64-Player Bot Support (`MapSizes` v9):** Built-in pure-Swift map patcher adds `gpm_coop`, `sp2` and `sp3` layers on-device. The shipped navigation data covers only the 16-player area, so 32/64-player bot games play the 16-player bot layout (DICE's own AI areas) with more bots; generated areas are the last resort.
+  - **16 / 32 / 64-Player Bot Support (`MapSizes` v10):** Built-in pure-Swift map patcher adds `gpm_coop`, `sp2` and `sp3` layers on-device. A 32/64 bot layer that comes with the level or a community pack is kept, so packs with whole-map navigation data play the full map. Otherwise the shipped navigation data covers only the 16-player area, so 32/64-player bot games play the 16-player bot layout (DICE's own AI areas) with more bots; generated areas are the last resort.
   - **Bot Settings & Unlocks:** Configure up to 128 total players, bot skill, ticket ratio, spawn time, and singleplayer weapon unlocks (`BF2_UNLOCK_ALL=1`) right from the SwiftUI launcher.
   - **Audio:** Bundled **OpenAL Soft 1.25.2** (`OpenALSoft.framework`, CoreAudio/AudioUnit), AudioQueue Bink movie audio, and AudioQueue Voice2 playback (`gvIOSAudio.c`).
   - **No SDL3 Required:** Direct `UIKit` implementation of `dice::hfe::host::ClientHost` (`ios/native/UIKitHost.mm`).
@@ -35,7 +35,7 @@ Native **iOS 18 / ARM64 / Metal 3** port of **Battlefield 2** (based on [OpenBF2
 2. Either:
    - Tap **Select BF2 Folder** to pick your Battlefield 2 folder from Files / iCloud Drive / a USB-C SSD, **or**
    - Connect your iPhone 16 Pro via USB-C to a Mac/PC (or use the iOS Files app) and copy your `mods/` folder straight into **`On My iPhone → OpenBF2 → game`**, then tap **Re-scan**.
-3. OpenBF2 will automatically prepare 16/32/64-player bot maps (`MapSizes` v9) on first launch.
+3. OpenBF2 will automatically prepare 16/32/64-player bot maps (`MapSizes` v10) on first launch.
 4. Pick your graphics preset, resolution, ProMotion FPS, and bot count, then tap **DEPLOY TO BATTLEFIELD 2**.
 
 ## Building Locally on macOS (Xcode 16+)

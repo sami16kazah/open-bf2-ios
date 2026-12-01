@@ -1949,3 +1949,69 @@ index e544dca9..a29daed8 100644
      // [CHOSEN, not recovered] Probe the real output rather than infer device availability
      // from the presence of a library. This does not retain a device or change provider state.
      void* module = loadLibrary("OpenAL32.dll");
+diff --git a/Code/BF2/AI/AIDLL/AI/AIPathFinding/Cluster/ClusterNodeManager.cpp b/Code/BF2/AI/AIDLL/AI/AIPathFinding/Cluster/ClusterNodeManager.cpp
+index c6ba4d6a..2558410a 100644
+--- a/Code/BF2/AI/AIDLL/AI/AIPathFinding/Cluster/ClusterNodeManager.cpp
++++ b/Code/BF2/AI/AIDLL/AI/AIPathFinding/Cluster/ClusterNodeManager.cpp
+@@ -445,6 +445,14 @@ float ClusterNodeManager::findBestPortalAndCost(unsigned short& bestPortal,
+ {
+     const Cluster& record = m_clusterGraph->m_clusters[cluster];
+     const unsigned short costType = static_cast<unsigned short>(m_costType);
++    // [CHOSEN, not recovered] Android port crash fix. getNeighbourOfNode steps `portal` one past
++    // the cluster's last portal and calls here before its own bound check, and updateNode can
++    // pass 0xFFFF; retail then reads a record outside the cluster's block, and every caller
++    // discards the answer. For the graph's last cluster and last cost type that record lies past
++    // the end of m_portals, and Android's allocator places large blocks against a guard page, so
++    // the read faults (seen on Gulf_of_Oman's Vehicle graph). Answer "no portal" instead.
++    if (portal >= record.m_numberOfPortals)
++        return -1.0f;
+     const unsigned int neighbour =
+         m_clusterGraph->getClusterPortal(cluster, costType, portal)->m_neighbourCluster;
+     if (neighbour >= m_clusterGraph->m_numberOfClusters ||
+diff --git a/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp b/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp
+index 1daf04d8..296218ee 100644
+--- a/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp
++++ b/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp
+@@ -8,6 +8,7 @@
+ #include <algorithm>     // std::remove - deleteMap uses the erase-remove idiom
+ #include <cmath>       // traceKnown's line length
+ #include <cstddef>
++#include <cstdio>        // [CHOSEN, not recovered] port diagnostic
+ #include <sstream>
+ #include "../../../../Core/Debug.h"
+ #include "../../../../IO/File/File.h"
+@@ -780,11 +781,32 @@ void AIPathfinding::MapContainer::init()
+ 
+     const std::vector<int>& settingsClusterCostTypes = settings->getClusterCostTypes();
+     m_clusterCostTypes.resize(settingsClusterCostTypes.size());
++    std::string unmapped;
+     for (unsigned int i = 0; i < m_clusterCostTypes.size(); ++i)
+     {
+-        // Retail dereferences find without comparing it to end. Preserve that missing guard.
+-        m_clusterCostTypes[i] = vehicleIndices.find(settingsClusterCostTypes[i])->second;
++        // Retail dereferences find without comparing it to end, so a vehicle whose cluster mapping
++        // is not one of this map's cost types gets whatever lies past the map's header node.
++        // [CHOSEN, not recovered] Android port crash fix: on arm64 that is the low half of a saved
++        // return address, and a bot steering such a vehicle (a boat, LandingCraft, on a map whose
++        // Vehicle graph lists only Tank and ArmedCar, such as Gulf_of_Oman 32/64) searches with a
++        // cost type in the thousands and reads far outside the cluster graph. Use the map's first
++        // cost type instead: such a vehicle gets the route that cost type's portal costs allow,
++        // or none.
++        const std::map<int, int>::const_iterator found =
++            vehicleIndices.find(settingsClusterCostTypes[i]);
++        if (found != vehicleIndices.end())
++        {
++            m_clusterCostTypes[i] = found->second;
++            continue;
++        }
++        m_clusterCostTypes[i] = 0;
++        if (settingsClusterCostTypes[i] != -1)
++            unmapped += (unmapped.empty() ? "" : ", ") + settings->getVehicle(static_cast<int>(i));
+     }
++    if (!unmapped.empty())   // [CHOSEN, not recovered] port diagnostic
++        std::fprintf(stderr, "[AI] %s map has no route cost type for %s; they use %s's\n",
++                     m_name.c_str(), unmapped.c_str(),
++                     m_clusterCostVehicles.empty() ? "the first" : m_clusterCostVehicles[0].c_str());
+ }
+ 
+ // ELF 0x3A0F30. A position is valid when it lies on a polygon; unless `ignoreMaterial` is set, the
