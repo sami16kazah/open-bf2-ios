@@ -1,0 +1,10 @@
+out/
+deps/
+build/
+*.ipa
+*.xcarchive
+ios/OpenBF2.xcodeproj/
+ios/Frameworks/
+.DS_Store
+xcuserdata/
+*.log

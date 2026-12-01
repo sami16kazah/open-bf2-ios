@@ -1,0 +1,59 @@
+name: Build iOS IPA (iPhone 16 Pro)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    name: iOS arm64 (Metal 3, iOS 18.0)
+    runs-on: macos-15
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository and engine submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Select Xcode 16
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Install build dependencies
+        run: |
+          brew install flex bison mingw-w64 autoconf automake libtool pkgconf cpanminus \
+                       vulkan-headers spirv-headers cmake ninja xcodegen
+          cpanm --notest --local-lib "$HOME/perl5" JSON
+          echo "PERL5LIB=$HOME/perl5/lib/perl5" >> "$GITHUB_ENV"
+
+      - name: Restore cached iOS third-party dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            out/ios-deps
+            out/third_party
+          key: ios-deps-v1-${{ hashFiles('tools/build_ios_deps.sh', 'tools/ios.toolchain.cmake', 'engine/tools/macos/vkd3d-patches/*.patch') }}
+
+      - name: Build iOS dependencies (vkd3d-shader, MojoShader, OpenAL Soft)
+        run: bash tools/build_ios_deps.sh
+
+      - name: Build OpenBF2 iOS engine frameworks
+        run: bash tools/build_ios_engine.sh
+
+      - name: Build OpenBF2.app and package OpenBF2-iOS.ipa
+        run: bash tools/build_ipa.sh
+
+      - name: Upload OpenBF2-iOS.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenBF2-iOS-arm64
+          path: out/OpenBF2-iOS.ipa
+          retention-days: 30

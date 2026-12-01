@@ -1,0 +1,1504 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a74642ee..6c054f8e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -38,8 +38,22 @@ if(BF2_FRONTIER_DEFAULT_CONTINUE)
+ else()
+     set(BF2_FRONTIER_DEFAULT_ENV "${CMAKE_COMMAND}" -E env BF2_FRONTIER_DEFAULT_CONTINUE=OFF)
+ endif()
+-if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+-    # [CHOSEN, not recovered] The macOS client's Cocoa host is Objective-C++ (docs/macos-s2-4.md).
++# [CHOSEN, not recovered] iOS port: builds the native Metal client as a shared framework library
++# (OpenBF2Engine) with a UIKit host, AudioQueue Voice2, and iOS compatibility headers.
++option(BF2_IOS_PORT "Build OpenBF2 client libraries for iOS (arm64, Metal, UIKit)" OFF)
++set(BF2_IOS_COMPAT_DIR "" CACHE PATH "iOS port: headers the iOS SDK lacks (curses.h, python pyconfig.h)")
++set(BF2_IOS_SOURCES "" CACHE STRING "iOS port: native bridge sources linked into bf2_client")
++set(BF2_IOS_HOST_SOURCES "" CACHE STRING "iOS port: UIKit ClientHost sources linked into bf2_client")
++set(BF2_IOS_VOICE_SOURCE "" CACHE FILEPATH "iOS port: AudioQueue Voice2 playback source")
++function(bf2_add_client name)
++    if(BF2_BUILD_IOS)
++        add_library(${name} SHARED ${ARGN})
++    else()
++        add_executable(${name} ${ARGN})
++    endif()
++endfunction()
++if(CMAKE_SYSTEM_NAME MATCHES "^(Darwin|iOS)$")
++    # [CHOSEN, not recovered] The macOS/iOS client's host and Metal bridge are Objective-C++.
+     enable_language(OBJCXX)
+ endif()
+ 
+@@ -61,16 +75,21 @@ endif()
+ # =================================================================================================
+ set(BF2_BUILD_LINUX OFF)
+ set(BF2_BUILD_MACOS OFF)
++set(BF2_BUILD_IOS OFF)
+ set(BF2_BUILD_POSIX OFF)
+ if(MSVC)
+     # The two Windows configurations, selected by pointer width below.
+ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+     set(BF2_BUILD_LINUX ON)
+     set(BF2_BUILD_POSIX ON)
+-elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+-    # [CHOSEN, not recovered] AppleClang (or upstream Clang) on macOS: the macos-x64 preset.
++elseif(CMAKE_SYSTEM_NAME MATCHES "^(Darwin|iOS)$" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
++    # [CHOSEN, not recovered] AppleClang on macOS or iOS (iOS reuses the Darwin/Metal stack).
+     set(BF2_BUILD_MACOS ON)
+     set(BF2_BUILD_POSIX ON)
++    if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR BF2_IOS_PORT)
++        set(BF2_BUILD_IOS ON)
++        add_compile_definitions(BF2_IOS_PORT=1)
++    endif()
+ else()
+     message(FATAL_ERROR
+         "BF2Rebuilt builds with MSVC on Windows (msvc-x86 / msvc-x64 presets), with GCC/Clang on "
+@@ -617,10 +636,18 @@ if(BF2_BUILD_LINUX)
+         "${BF2_EXTERNAL_ROOT}/python-embedded/py-src-2.3.4/Include"
+     )
+ elseif(BF2_BUILD_MACOS)
+-    set(BF2_PYTHON_INCLUDE_DIRS
+-        "${BF2_EXTERNAL_ROOT}/python-embedded/macos"
+-        "${BF2_EXTERNAL_ROOT}/python-embedded/py-src-2.3.4/Include"
+-    )
++    if(BF2_BUILD_IOS AND BF2_IOS_COMPAT_DIR)
++        set(BF2_PYTHON_INCLUDE_DIRS
++            "${BF2_IOS_COMPAT_DIR}/python"
++            "${BF2_EXTERNAL_ROOT}/python-embedded/macos"
++            "${BF2_EXTERNAL_ROOT}/python-embedded/py-src-2.3.4/Include"
++        )
++    else()
++        set(BF2_PYTHON_INCLUDE_DIRS
++            "${BF2_EXTERNAL_ROOT}/python-embedded/macos"
++            "${BF2_EXTERNAL_ROOT}/python-embedded/py-src-2.3.4/Include"
++        )
++    endif()
+ else()
+     set(BF2_PYTHON_INCLUDE_DIRS
+         "${BF2_EXTERNAL_ROOT}/python-embedded/py-src-2.3.4/Include"
+@@ -644,8 +671,15 @@ elseif(BF2_BUILD_MACOS)
+     # [CHOSEN, not recovered] The macOS SDK's system ncurses (libncurses.tbd) carries the same
+     # entry points; the SDK has no separate libncursesw, so the wide variant is not requested.
+     find_package(Threads REQUIRED)
+-    set(CURSES_NEED_NCURSES TRUE)
+-    find_package(Curses REQUIRED)
++    if(BF2_BUILD_IOS)
++        # [CHOSEN, not recovered] iOS port: no terminal or libncurses; use inline curses.h stub.
++        set(CURSES_LIBRARIES "")
++        set(CURSES_INCLUDE_DIRS "${BF2_IOS_COMPAT_DIR}")
++        include_directories(BEFORE "${BF2_IOS_COMPAT_DIR}")
++    else()
++        set(CURSES_NEED_NCURSES TRUE)
++        find_package(Curses REQUIRED)
++    endif()
+ endif()
+ 
+ add_library(bf2_engine_objects OBJECT
+@@ -734,6 +768,9 @@ if(BF2_BUILD_MACOS)
+     # (Code/StaticPlugins). The Linux and MSVC client objects are unchanged.
+     target_include_directories(bf2_client_objects PRIVATE ${CURSES_INCLUDE_DIRS})
+     target_compile_definitions(bf2_client_objects PRIVATE BF2_PLATFORM_POSIX _MACOSX BF2_STATIC_PLUGINS=1)
++    if(BF2_BUILD_IOS)
++        target_compile_definitions(bf2_client_objects PRIVATE BF2_VOIPMIXER_NO_PLATFORM_BACKEND=1)
++    endif()
+ endif()
+ if(BF2_LINUX_CLIENT)
+     target_include_directories(bf2_client_objects PRIVATE ${CURSES_INCLUDE_DIRS})
+@@ -929,6 +966,8 @@ set(bf2_gamespy_voice_sources
+ )
+ if(WIN32)
+     list(APPEND bf2_gamespy_voice_sources "${BF2_EXTERNAL_ROOT}/GameSpy/Voice2/gvDirectSound.c")
++elseif(BF2_BUILD_IOS AND BF2_IOS_VOICE_SOURCE)
++    list(APPEND bf2_gamespy_voice_sources "${BF2_IOS_VOICE_SOURCE}")
+ elseif(APPLE)
+     list(APPEND bf2_gamespy_voice_sources "${BF2_EXTERNAL_ROOT}/GameSpy/Voice2/gvOSXAudio.c")
+ elseif(BF2_LINUX_CLIENT)
+@@ -949,6 +988,7 @@ if(BF2_LINUX_CLIENT)
+     target_link_libraries(bf2_gamespy_voice_objects PRIVATE SDL3::SDL3)
+ endif()
+ target_include_directories(bf2_gamespy_voice_objects PRIVATE
++    "${BF2_EXTERNAL_ROOT}/GameSpy/Voice2"
+     "${BF2_EXTERNAL_ROOT}/speex-1.0.5/include"
+     "${BF2_EXTERNAL_ROOT}/speex-1.0.5/include/speex")    # gvSpeex.c includes <speex.h>
+ source_group(TREE "${BF2_EXTERNAL_ROOT}"
+@@ -1294,6 +1334,9 @@ if(BF2_BUILD_POSIX)
+             "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/Code/AidllAbi/aidll-macos.exports")
+         set_property(TARGET bf2_aidll APPEND PROPERTY LINK_DEPENDS
+             "${CMAKE_CURRENT_SOURCE_DIR}/Code/AidllAbi/aidll-macos.exports")
++        if(BF2_BUILD_IOS)
++            set_target_properties(bf2_aidll PROPERTIES INSTALL_NAME_DIR "@rpath")
++        endif()
+     else()
+         target_link_options(bf2_aidll PRIVATE
+             -Wl,--no-undefined
+@@ -2032,9 +2075,18 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+         foreach(arch IN LISTS CMAKE_OSX_ARCHITECTURES)
+             list(APPEND arch_flags -arch "${arch}")
+         endforeach()
++        set(ios_prelink_flags "")
++        if(BF2_BUILD_IOS)
++            if(CMAKE_OSX_SYSROOT)
++                list(APPEND ios_prelink_flags -isysroot "${CMAKE_OSX_SYSROOT}")
++            endif()
++            if(CMAKE_OSX_DEPLOYMENT_TARGET)
++                list(APPEND ios_prelink_flags "-miphoneos-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
++            endif()
++        endif()
+         add_custom_command(OUTPUT "${prelinked}"
+             COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/StaticPlugins"
+-            COMMAND "${CMAKE_CXX_COMPILER}" ${arch_flags} -r -nostdlib -o "${prelinked}"
++            COMMAND "${CMAKE_CXX_COMPILER}" ${arch_flags} ${ios_prelink_flags} -r -nostdlib -o "${prelinked}"
+                     "-Wl,-force_load,$<TARGET_FILE:${library}>"
+                     "-Wl,-unexported_symbols_list,${symbols}"
+             DEPENDS "${library}" "$<TARGET_FILE:${library}>" "${symbols}"
+@@ -2145,7 +2197,7 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+     target_compile_options(bf2_ffmpeg_bink PRIVATE -O2 -fno-strict-aliasing -fno-math-errno
+         -Wno-pointer-sign)
+     set_property(TARGET bf2_ffmpeg_bink PROPERTY FOLDER "BF2")
+-    if(BF2_BUILD_MACOS)
++    if(BF2_BUILD_MACOS AND NOT BF2_BUILD_IOS)
+     # [CHOSEN, not recovered] CPU check of the Bink port against reference frames/samples that
+     # the local ffmpeg CLI produces from the read-only game content (Code/BF2/External/ffmpeg-bink/README.md).
+     add_executable(bf2_bink_decode_test EXCLUDE_FROM_ALL
+@@ -2183,7 +2235,8 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+     endif()
+     set_property(TARGET bf2_voipserver_client_objects PROPERTY FOLDER "BF2")
+ 
+-    add_executable(bf2_client EXCLUDE_FROM_ALL
++    bf2_add_client(bf2_client EXCLUDE_FROM_ALL
++        ${BF2_IOS_SOURCES}
+         "${CMAKE_CURRENT_SOURCE_DIR}/Code/StaticPlugins/StaticPlugins.cpp"
+         $<TARGET_OBJECTS:bf2_client_objects>
+         $<TARGET_OBJECTS:bf2_voipserver_client_objects>
+@@ -2202,10 +2255,20 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+         LINKER_LANGUAGE CXX
+         OUTPUT_NAME bf2_client
+         RUNTIME_OUTPUT_DIRECTORY "${BF2_DEDICATED_OUTPUT_DIR}"
++        LIBRARY_OUTPUT_DIRECTORY "${BF2_DEDICATED_OUTPUT_DIR}"
+         BUILD_RPATH "@loader_path"
+         INSTALL_RPATH "@loader_path"
+         BUILD_WITH_INSTALL_RPATH TRUE
+     )
++    if(BF2_BUILD_IOS)
++        set_target_properties(bf2_client PROPERTIES
++            INSTALL_NAME_DIR "@rpath"
++            BUILD_RPATH "@loader_path;@executable_path/Frameworks"
++            INSTALL_RPATH "@loader_path;@executable_path/Frameworks"
++        )
++        target_include_directories(bf2_client PRIVATE "${BF2_ROOT}")
++        set_source_files_properties(${BF2_IOS_SOURCES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
++    endif()
+     if(BF2_LINUX_CLIENT)
+         set_target_properties(bf2_client PROPERTIES BUILD_WITH_INSTALL_RPATH FALSE
+             BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
+@@ -2250,6 +2313,23 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+     endif()
+ 
+     if(BF2_BUILD_MACOS)
++    if(BF2_BUILD_IOS)
++        # [CHOSEN, not recovered] iOS port: UIKit ClientHost + GameController gamepad & raw mouse.
++        set(BF2_IOS_HOST_OBJCXX_SOURCES
++            ${BF2_IOS_HOST_SOURCES}
++            "${BF2_ROOT}/Platform/macOS/MacGamepad.mm"
++            "${BF2_ROOT}/Platform/macOS/MacRawMouse.mm")
++        target_sources(bf2_client PRIVATE ${BF2_IOS_HOST_OBJCXX_SOURCES})
++        set_source_files_properties(${BF2_IOS_HOST_OBJCXX_SOURCES}
++            PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
++        target_link_libraries(bf2_client PRIVATE
++            "-framework UIKit" "-framework Foundation" "-framework QuartzCore" "-framework Metal"
++            "-framework GameController" "-framework CoreFoundation" "-framework AudioToolbox"
++            "-framework AVFoundation")
++        if(TARGET bf2_aidll)
++            add_dependencies(bf2_client bf2_aidll)
++        endif()
++    else()
+     # [CHOSEN, not recovered] The Cocoa host and the GCController poller (package S2.4,
+     # docs/macos-s2-4.md): ARC Objective-C++ with the plain-C++ headers the engine includes.
+     set(BF2_MACOS_HOST_OBJCXX_SOURCES
+@@ -2323,6 +2403,7 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+     add_dependencies(bf2_renddx9_static bf2_vtable_audit)
+     add_dependencies(bf2_swiffplayer_static bf2_vtable_audit)
+     add_dependencies(bf2_bf2audio_static bf2_vtable_audit)
++    endif()
+     else()
+         if(TARGET bf2_aidll)
+             add_dependencies(bf2_client bf2_aidll)
+@@ -3204,7 +3285,9 @@ add_subdirectory(Code/BF2/Memory)
+ # [CHOSEN, not recovered] CPU-only effect pipeline for the macOS renderer facade.
+ if(BF2_BUILD_MACOS)
+     add_subdirectory(Code/BF2/Platform/Gfx/Effect)
+-    add_subdirectory(Code/Tests/macos_gfx_forward)
++    if(NOT BF2_BUILD_IOS)
++        add_subdirectory(Code/Tests/macos_gfx_forward)
++    endif()
+     # [CHOSEN, not recovered] Native effect compilation is mandatory; the effect subdirectory
+     # rejects missing dependencies at configure time. No developer oracle is invoked here.
+     if(TARGET bf2_renddx9_static)
+diff --git a/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp b/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp
+index 31dc5cbf..2a45ff2f 100644
+--- a/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp
++++ b/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp
+@@ -266,6 +266,14 @@ void AIStrategicObjectManager::postLoadInitAreas()
+ 
+     if (!rejected.empty())
+     {
++        // [CHOSEN, not recovered] Diagnostic only: with no area left the strategic AI skips its update
++        // (see SAI::update), so no bot is ever given a spawn point. Name that consequence in the log.
++        if (m_strategicAreaMap.empty())
++        {
++            std::fprintf(stderr, "[AI] All %u strategic areas were rejected: bots cannot spawn on this layer\n",
++                         static_cast<unsigned>(rejected.size()));
++            std::fflush(stderr);
++        }
+         // Debug primitives are indexed by the old roster. Clear them before reindexing.
+         if (AIRenderUtil::m_instance)
+         {
+diff --git a/Code/BF2/Core/PluginDll.cpp b/Code/BF2/Core/PluginDll.cpp
+index 0aabdc50..f2715d1e 100644
+--- a/Code/BF2/Core/PluginDll.cpp
++++ b/Code/BF2/Core/PluginDll.cpp
+@@ -12,6 +12,10 @@
+ #endif
+ 
+ #include "ClassManager.h"
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#include <strings.h>
++#endif
+ #if defined(BF2_STATIC_PLUGINS)
+ #include "../../StaticPlugins/StaticPlugins.h"
+ #endif
+@@ -32,6 +36,17 @@ void* LoadLibrary(const char* name)
+     // (Code/StaticPlugins/StaticPlugins.h); a linked image is answered before dlopen is tried.
+     if (void* image = bf2staticplugins::find(std::string(name, dot).c_str()))
+         return image;
++#endif
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++    // [CHOSEN, not recovered] iOS port: embedded frameworks under OpenBF2.app/Frameworks/.
++    const std::string stem(name, dot);
++    if (::strcasecmp(stem.c_str(), "aidll") == 0) {
++        if (void* fw = ::dlopen("@rpath/BF2AI.framework/BF2AI", RTLD_LAZY))
++            return fw;
++    }
++    const std::string rpathFile = std::string("@rpath/lib") + stem + ".dylib";
++    if (void* handle = ::dlopen(rpathFile.c_str(), RTLD_LAZY))
++        return handle;
+ #endif
+     std::string file = std::string("lib") + std::string(name, dot);
+ #if defined(__APPLE__)
+diff --git a/Code/BF2/External/python-embedded/linux/CMakeLists.txt b/Code/BF2/External/python-embedded/linux/CMakeLists.txt
+index dfa5812e..a8ddf9fc 100644
+--- a/Code/BF2/External/python-embedded/linux/CMakeLists.txt
++++ b/Code/BF2/External/python-embedded/linux/CMakeLists.txt
+@@ -41,14 +41,19 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+             "${CMAKE_SIZEOF_VOID_P}-byte pointers. Regenerate pyconfig.h for the platform first - "
+             "README.md says how.")
+     endif()
+-elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
++elseif(CMAKE_SYSTEM_NAME MATCHES "^(Darwin|iOS)$")
+     set(DICE_PY_MACOS ON)
+-    get_filename_component(DICE_PY_PYCONFIG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../macos" ABSOLUTE)
++    get_filename_component(_dice_py_macos_cfg "${CMAKE_CURRENT_SOURCE_DIR}/../macos" ABSOLUTE)
++    if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND BF2_IOS_COMPAT_DIR)
++        set(DICE_PY_PYCONFIG_DIR "${BF2_IOS_COMPAT_DIR}/python;${_dice_py_macos_cfg}")
++    else()
++        set(DICE_PY_PYCONFIG_DIR "${_dice_py_macos_cfg}")
++    endif()
+     # The Darwin pyconfig.h holds for both x86_64 and arm64 (LP64, little-endian, same libSystem
+     # sizes); see ../macos/README.md. [CHOSEN, not recovered] Universal builds use the
+     # compiler's per-slice architecture macros for the va_list override, not the CMake host.
+     if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+-        message(FATAL_ERROR "dice_py/macos: only 64-bit macOS is supported.")
++        message(FATAL_ERROR "dice_py/macos: only 64-bit Apple platforms are supported.")
+     endif()
+ else()
+     message(FATAL_ERROR
+@@ -249,12 +254,16 @@ endif()
+ # where glibc still ships it separately (before 2.34), libutil for posixmodule's openpty/forkpty.
+ set(THREADS_PREFER_PTHREAD_FLAG ON)
+ find_package(Threads REQUIRED)
+-include(CheckFunctionExists)
+-check_function_exists(openpty DICE_PY_OPENPTY_IN_LIBC)
+ target_link_libraries(dice_py PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
+-if(NOT DICE_PY_OPENPTY_IN_LIBC)
+-    find_library(DICE_PY_UTIL_LIBRARY NAMES util REQUIRED)
+-    target_link_libraries(dice_py PRIVATE "${DICE_PY_UTIL_LIBRARY}")
++if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++    set_target_properties(dice_py PROPERTIES INSTALL_NAME_DIR "@rpath")
++else()
++    include(CheckFunctionExists)
++    check_function_exists(openpty DICE_PY_OPENPTY_IN_LIBC)
++    if(NOT DICE_PY_OPENPTY_IN_LIBC)
++        find_library(DICE_PY_UTIL_LIBRARY NAMES util REQUIRED)
++        target_link_libraries(dice_py PRIVATE "${DICE_PY_UTIL_LIBRARY}")
++    endif()
+ endif()
+ # A shared object links even with unresolved symbols; refuse that, so a missing system library or
+ # a module compiled without its dependency fails HERE rather than when `bf2` first dlopens it.
+@@ -267,6 +276,7 @@ endif()
+ # The runtime check: the same pycheck.cpp the Windows build runs, linked against libdice_py.so and
+ # finding it beside itself through $ORIGIN, exactly as `bf2` will.
+ # -------------------------------------------------------------------------------------------------
++if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+ add_executable(dice_py_check "${DICE_PY_CHECK_SOURCE}")
+ target_link_libraries(dice_py_check PRIVATE dice_py)
+ target_compile_definitions(dice_py_check PRIVATE DEDICATED=1)
+@@ -327,6 +337,7 @@ add_custom_target(dice_py_check_run
+     USES_TERMINAL
+     VERBATIM
+ )
++endif()
+ 
+ list(LENGTH dice_py_sources dice_py_source_count)
+ list(LENGTH dice_py_zlib_sources dice_py_zlib_count)
+diff --git a/Code/BF2/External/python-embedded/py-src-2.3.4/Modules/posixmodule.c b/Code/BF2/External/python-embedded/py-src-2.3.4/Modules/posixmodule.c
+index 6a8d2e81..152d9166 100644
+--- a/Code/BF2/External/python-embedded/py-src-2.3.4/Modules/posixmodule.c
++++ b/Code/BF2/External/python-embedded/py-src-2.3.4/Modules/posixmodule.c
+@@ -126,6 +126,21 @@ corresponding Unix manual entries for more information on calls.");
+ #define HAVE_SYSTEM	1
+ #define HAVE_WAIT       1
+ #define HAVE_TTYNAME	1
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++/* [CHOSEN, not recovered] iOS port: process creation and PTY calls are unavailable in the iOS SDK. */
++#undef HAVE_EXECV
++#undef HAVE_FORK
++#undef HAVE_FORK1
++#undef HAVE_POPEN
++#undef HAVE_SYSTEM
++#undef HAVE_WAIT
++#undef HAVE_WAITPID
++#undef HAVE_OPENPTY
++#undef HAVE_FORKPTY
++#endif
++#endif
+ #endif  /* PYOS_OS2 && PYCC_GCC && __VMS */
+ #endif  /* _MSC_VER */
+ #endif  /* __BORLANDC__ */
+diff --git a/Code/BF2/Game/GameLogic/ServerGameLogic.cpp b/Code/BF2/Game/GameLogic/ServerGameLogic.cpp
+index 88923cef..5ea03173 100644
+--- a/Code/BF2/Game/GameLogic/ServerGameLogic.cpp
++++ b/Code/BF2/Game/GameLogic/ServerGameLogic.cpp
+@@ -317,6 +317,10 @@ ServerGameLogic::ServerGameLogic()
+     m_currentLevel          = 0;                     // +0x278
+     m_byte269               = false;                 // +0x269
+     m_unlockAll             = false;                 // +0x26A
++    // [CHOSEN, not recovered] iOS port: the launcher's "all weapons unlocked" switch. Retail has no
++    // console command reaching setUnlockAll, and pers_plrSetUnlocks stores 0 whatever unlocks.py passes.
++    if (const char* all = std::getenv("BF2_UNLOCK_ALL"))
++        m_unlockAll = all[0] == '1';
+     m_byte26B               = false;                 // +0x26B
+     m_outputPlayerStats     = false;                 // +0x270
+     m_shouldUpdateTicketSystem = false;              // +0x28C
+diff --git a/Code/BF2/Game/GameServer/AutoRecorder.cpp b/Code/BF2/Game/GameServer/AutoRecorder.cpp
+index 58cbb975..43470908 100644
+--- a/Code/BF2/Game/GameServer/AutoRecorder.cpp
++++ b/Code/BF2/Game/GameServer/AutoRecorder.cpp
+@@ -67,6 +67,10 @@ const char* process_autodemo_synchronized_(const char* hookProgram, const char*
+         }
+     }
+     return exitCode != 0 ? "dep: autodemo hook program failed w/ non-zero exit code" : 0;
++#elif defined(BF2_IOS_PORT)
++    (void)hookProgram;
++    (void)file;
++    return "dep: autodemo hook unavailable on iOS";
+ #else
+     // Executes the hook without output redirection. Any nonzero system status is failure.
+     std::ostringstream oss;
+diff --git a/Code/BF2/Game/Main/BF2.cpp b/Code/BF2/Game/Main/BF2.cpp
+index e0a89056..58e41755 100644
+--- a/Code/BF2/Game/Main/BF2.cpp
++++ b/Code/BF2/Game/Main/BF2.cpp
+@@ -1037,7 +1037,13 @@ static void bf2NativeAbortTrace(int)
+     std::signal(SIGABRT, SIG_DFL);
+ }
+ 
++#if defined(BF2_IOS_PORT)
++// [CHOSEN, not recovered] iOS port: UIApplicationMain owns process main(); Swift calls bf2_ios_main
++// on the main thread once the player taps Play in the launcher.
++extern "C" __attribute__((visibility("default"))) int bf2_ios_main(int argc, const char** argv)
++#else
+ int main(int argc, const char** argv)
++#endif
+ {
+     if (std::getenv("BF2_EXIT_TRACE"))
+         std::atexit(bf2NativeExitTrace);
+diff --git a/Code/BF2/Game/VideoSettings.cpp b/Code/BF2/Game/VideoSettings.cpp
+index d63539f7..25aea0e5 100644
+--- a/Code/BF2/Game/VideoSettings.cpp
++++ b/Code/BF2/Game/VideoSettings.cpp
+@@ -11,6 +11,7 @@
+ #include "../RendMisc/AntialiasingPolicy.h" // [CHOSEN] issue #60: the antialiasing push and notice
+ #include "../Core/SettingsRepostitory.h"  // settings - "GSLoadLevel" gates the antialiasing push
+ #include <cstdio>                       // [CHOSEN] sscanf for the new-profile resolution pick
++#include <cstdlib>                      // [CHOSEN] iOS: getenv (the launcher's preset)
+ #include <new>
+ #include <ostream>
+ #include <sstream>
+@@ -368,6 +369,15 @@ int VideoSettings::detectVideoOptionScheme()
+     if (!renderer)
+         return 1;
+     const int detected = renderer->getVideoOptions()->detectQualityLevel();
++#if defined(BF2_IOS_PORT)
++    // [CHOSEN, not recovered] iOS port: the launcher's graphics preset (BF2_VIDEO_SCHEME, 0 Low ..
++    // 2 High); defaults to High (2) on iPhone 16 Pro.
++    const char* scheme = std::getenv("BF2_VIDEO_SCHEME");
++    const int answer = scheme && scheme[0] >= '0' && scheme[0] <= '2' && !scheme[1] ? scheme[0] - '0' : 2;
++    std::fprintf(stderr, "[CHOSEN, not recovered] VideoSettings::detectVideoOptionScheme: renderer "
++                         "autodetect %d, answering the launcher's %d\n", detected, answer);
++    return answer;
++#endif
+     std::fprintf(stderr, "[CHOSEN, not recovered] VideoSettings::detectVideoOptionScheme: renderer "
+                          "autodetect %d, answering High (2)\n", detected);
+     return 2;
+@@ -385,8 +395,9 @@ void VideoSettings::applyVideoOptionScheme(int /*unused*/)
+     IVideoOptions* options = renderer->getVideoOptions();
+     options->applyQualityPreset(m_pending.videoOptionScheme);
+     // [CHOSEN, not recovered] High (new profiles, reset to default, the High choice) adds the
+-    // highest listed antialiasing; see selectMaxAntialiasing.
+-    if (m_pending.videoOptionScheme == 2)
++    // highest listed antialiasing; see selectMaxAntialiasing. iOS lets the launcher opt out of auto-MSAA.
++    const char* noAutoAa = std::getenv("BF2_DISABLE_AUTO_AA");
++    if (m_pending.videoOptionScheme == 2 && !(noAutoAa && noAutoAa[0] == '1'))
+         selectMaxAntialiasing(options);
+     readOptions(options);
+ }
+diff --git a/Code/BF2/Game/VoipClient/VoipMixerCoreAudio.cpp b/Code/BF2/Game/VoipClient/VoipMixerCoreAudio.cpp
+index a35c0266..15769779 100644
+--- a/Code/BF2/Game/VoipClient/VoipMixerCoreAudio.cpp
++++ b/Code/BF2/Game/VoipClient/VoipMixerCoreAudio.cpp
+@@ -14,6 +14,9 @@
+ // Only device properties are read and written; no input stream is opened, so there is no
+ // microphone permission prompt.
+ #if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
++#if defined(__APPLE__) && !TARGET_OS_IPHONE
+ 
+ #include "VoipMixer.h"
+ 
+diff --git a/Code/BF2/IO/Input/InputManager.cpp b/Code/BF2/IO/Input/InputManager.cpp
+index ecbda348..800499ea 100644
+--- a/Code/BF2/IO/Input/InputManager.cpp
++++ b/Code/BF2/IO/Input/InputManager.cpp
+@@ -6,6 +6,8 @@
+ #include "../../Core/Debug.h"              // the three constructor failure paths
+ 
+ #include <cstring>                         // memset - the constructor's explicit zero-fill
++#include <atomic>                          // [CHOSEN, not recovered] iOS port: bf2IosPlayerControlMap
++#include <cstdio>
+ 
+ namespace dice {
+ namespace hfe {
+@@ -393,9 +395,23 @@ bool InputManager::setGameControlMap(std::string name)
+     return map != 0;
+ }
+ 
++// [CHOSEN, not recovered] iOS port: the touch controls (FpsPadView) lay their buttons out for
++// the selected player control map - on foot, land/sea vehicle, jet, helicopter.
++namespace {
++std::atomic<int> g_iosControlMap{0};
++}
++extern "C" int bf2IosPlayerControlMap() { return g_iosControlMap.load(std::memory_order_relaxed); }
++
+ // Selects and activates the named player control map, applying its tuning. Returns whether it exists.
+ bool InputManager::setPlayerControlMap(std::string name)
+ {
++    {
++        // 0 on foot (and the default map), 1 land, 2 jet, 3 helicopter, 4 sea
++        const int kind = name == "LandPlayerInputControlMap" ? 1 : name == "AirPlayerInputControlMap" ? 2
++                       : name == "HelicopterPlayerInputControlMap" ? 3 : name == "SeaPlayerInputControlMap" ? 4 : 0;
++        if (g_iosControlMap.exchange(kind, std::memory_order_relaxed) != kind)
++            std::fprintf(stderr, "[input] player control map %s\n", name.c_str());
++    }
+     IControlMap* map = mapManager()->getControlMap(name);   // +0x18
+     m_playerControlMap = map;
+     mapManager()->setActive(map);                           // 0x84A05B6, slot +0x30 - see above
+diff --git a/Code/BF2/Menu/BF2HudManagerInput.cpp b/Code/BF2/Menu/BF2HudManagerInput.cpp
+index bdfe0de1..9562a8e5 100644
+--- a/Code/BF2/Menu/BF2HudManagerInput.cpp
++++ b/Code/BF2/Menu/BF2HudManagerInput.cpp
+@@ -10,7 +10,25 @@
+ #include "../External/BFMeme/Pointer.h"
+ #include "../External/BFMeme/Style.h"
+ #include "../IO/Input/Input.h"
++#include <atomic>
+ namespace dice { namespace hfe { namespace io { extern IBase* inputDeviceManager; } } }
++
++// [CHOSEN, not recovered] iOS port: touch on the in-game HUD screens (spawn screen, maps, commander
++// screen). Retail moves the HUD pointer by relative mouse motion only; the touch controls
++// (ios/OpenBF2/FpsPadView.swift, ios/native/IosBridge.mm) read whether the pointer is up and in
++// which HUD mode, and place it where the finger touches before they click.
++namespace {
++std::atomic<int> g_iosHud{-1};                 // -1 pointer off, else the HUD mode
++std::atomic<bool> g_iosTarget{false};
++std::atomic<float> g_iosTargetX{0.5f}, g_iosTargetY{0.5f};
++}
++extern "C" int bf2IosHudPointer() { return g_iosHud.load(std::memory_order_relaxed); }
++extern "C" void bf2IosPlaceHudPointer(float x, float y)
++{
++    g_iosTargetX.store(x, std::memory_order_relaxed);
++    g_iosTargetY.store(y, std::memory_order_relaxed);
++    g_iosTarget.store(true, std::memory_order_release);
++}
+ namespace dice { namespace hfe { namespace hud {
+ namespace {
+ float centeredInputOrigin(float origin, float dimension)
+@@ -152,6 +170,8 @@ void BF2HudManager::handleGameInput(float /*delta*/, io::GameInput& input)
+     if (!ref2System) return;
+     ref2System->refreshHudLayout();
+     ref2System->setInput(input, 0);
++    // [CHOSEN, not recovered] iOS port: see bf2IosHudPointer above.
++    g_iosHud.store(isPointerEnabled() ? getMode() : -1, std::memory_order_relaxed);
+     if (!m_field258) return;
+     int sensitivity = m_field180;
+     const float y = (input.mappingFlags & 0x200000u) ? input.inputs[21] : 0.0f;
+@@ -176,6 +196,12 @@ void BF2HudManager::handleGameInput(float /*delta*/, io::GameInput& input)
+         sensitivity = m_field17c;
+     }
+     float* position = ref2System->getPointerPosition();
++    // [CHOSEN, not recovered] iOS port: a touch places the pointer (0..1 of the screen; the HUD
++    // spans the whole screen, centred, widescreen::width by 600 units).
++    if (g_iosTarget.exchange(false, std::memory_order_acquire)) {
++        position[0] = (g_iosTargetX.load(std::memory_order_relaxed) - 0.5f) * widescreen::width(ref2System);
++        position[1] = (g_iosTargetY.load(std::memory_order_relaxed) - 0.5f) * 600.0f;
++    }
+     const bool absolute = static_cast<io::IInputDeviceManager*>(io::inputDeviceManager)
+             ->getInputDevice(io::IDFFalcon)
+         && static_cast<io::IInputDeviceManager*>(io::inputDeviceManager)
+diff --git a/Code/BF2/Menu/BF2HudManagerUpdate.cpp b/Code/BF2/Menu/BF2HudManagerUpdate.cpp
+index 960be141..dffc8bad 100644
+--- a/Code/BF2/Menu/BF2HudManagerUpdate.cpp
++++ b/Code/BF2/Menu/BF2HudManagerUpdate.cpp
+@@ -35,12 +35,45 @@
+ #if !defined(_M_IX86)
+ #include <cmath>
+ #endif
++#if defined(BF2_IOS_PORT)
++#include <algorithm>
++#include <atomic>
++#include <map>
++#include <vector>
++#include "../Core/Ids.h"
++#include "../Game/Objects/ISoldier.h"
++#include "../Game/Objects/IWeaponObject.h"
++#include "../Game/Objects/IPlayerControlObjectTemplate.h"
++#include "../Game/Objects/IVehicleHudComp.h"
++#include "../Game/Objects/VehicleHudCompTemplate.h"
++#include "../Game/Objects/ObjectLayoutAccess.h"
++#include "../Game/Objects/Game/EntryPoint.h"
++#include "../Scene/Object/ObjectTypes/Game/IPlayerControlObject.h"
++#include "../Physics/IPhysicsNode.h"
++#include "../Physics/HeightmapCluster.h"
++
++// [CHOSEN, not recovered] iOS port: the local player's situation for the touch controls
++// (ios/OpenBF2/FpsPadView.swift, read through ios/native/IosBridge.mm). BF2HudManager::update writes
++// it every frame; the UI reads it at 20 Hz via CADisplayLink. Bit layouts match publishIosPlayer.
++namespace {
++std::atomic<int> g_iosPlayer{0}, g_iosWeapon{0}, g_iosSeats{0}, g_iosContext{0};
++}
++extern "C" int bf2IosPlayerState() { return g_iosPlayer.load(std::memory_order_relaxed); }
++extern "C" int bf2IosWeaponState() { return g_iosWeapon.load(std::memory_order_relaxed); }
++extern "C" int bf2IosSeatState() { return g_iosSeats.load(std::memory_order_relaxed); }
++extern "C" int bf2IosContextState() { return g_iosContext.load(std::memory_order_relaxed); }
++#endif
+ 
+ namespace dice { namespace hfe {
+ class IMenuLogic;
+ extern IMenuLogic* menuLogic;
+ extern IBase* spawnManager;
+ extern IBase* squadManager;
++#if defined(BF2_IOS_PORT)
++namespace world { extern IBase* heightmapCluster; }
++// Game/GameLogic/ServerGameLogic.cpp (no header): the nearest kit lying within the radius (the G search).
++world::IObject* findKitObject(const Vec3& position, float radius);
++#endif
+ namespace hud {
+ namespace {
+ // Retail stores the timer but compares the retained x87 result, before float
+@@ -127,10 +160,165 @@ std::string requestInUseMessage(int type)
+     default: return "";
+     }
+ }
++#if defined(BF2_IOS_PORT)
++// [CHOSEN, not recovered] iOS port: publishes the local player's situation for the touch controls
++// (see g_iosPlayer above). Called first thing in BF2HudManager::update, with player = 0 while a menu
++// is up. Only reads game state, except the throttled entry-point and kit searches, which use the
++// object manager's shared scratch vector exactly as the VO tutorial and the server's E/G handling do.
++//
++// player word:  bits 0-2 kind: 0 none/menu, 1 dead or spectating (free camera), 2 on foot, 3 vehicle seat,
++//               4 parachute, 5 ladder / zipline / grappling rope; 3 alive; 4 man down; 5 skydiving;
++//               6 key 9 opens the parachute now; 7 driver/pilot seat (seat 0); 8 seat without a camera that
++//               uses the soldier's own weapons; 9/10/11 the seat has fire / alt-fire / flare weapons;
++//               12 a weapon channel holds more than one weapon (F cycles); 13 E does something; 14 G picks
++//               up a kit; 15 the weapon is drawn; 16-19 seat number; 20-23 seat count; 24-26 vehicle
++//               category of the vehicle's root (0 land, 1 sea, 2 jet, 3 helicopter, 4 none); 27-31 HUD mode.
++// weapon word:  bit 0 a weapon; 1 right mouse zooms; 2 zoomed; 3 R would reload; 4 reloading; 5 right mouse
++//               does something else (grenade power, detonator); 6 magazine weapon; 8-15 rounds in the
++//               magazine (255 none); 16-23 spare magazines (255 unlimited); 24-27 weapon slot (item index).
++// seat word:    bits 0-7 seat 0..7 exists; 8-15 seat 0..7 taken; 16-31 a counter of HUD updates (frames),
++//               from which the touch controls measure the frame rate their stick rates are scaled to.
++// context word: bits 1-9 the soldier carries an item in slot 1..9; 10 a yes/no question is up (PageUp /
++//               PageDown); 11 commander; 12 squad leader; 13 in a squad; 14-15 the soldier's pose (0 stand,
++//               1 crouch, 2 prone, 3 swim); 16-19 the vehicle's HUD type (0 tank, 1 APC, 2 helicopter,
++//               3 jeep, 4 jet, 5 anti-air, 6 boat, 15 none); 20-21 what kind 5 holds on to (0 ladder,
++//               1 zipline, 2 grappling rope).
++world::IPlayerControlObject* iosControlOf(world::IObject* object)
++{
++    for (; object; object = object->getParent())
++        if (void* face = object->queryInterface(world::IID_IPlayerControlObject))
++            return static_cast<world::IPlayerControlObject*>(face);
++    return 0;
++}
++
++void publishIosPlayer(world::IPlayer* player, int hudMode, float delta, bool question)
++{
++    using namespace world;
++    static float s_searchIn = 0.0f;   // the entry-point and kit searches run 4 times a second
++    static unsigned s_nearby = 0;
++    static unsigned s_frames = 0;
++    unsigned state = 0, weapon = 0, seats = 0, context = 15u << 16;
++    unsigned category = 4;
++    IObject* const vehicle = player ? player->getVehicle() : 0;
++    if (vehicle && vehicle->getTemplate()) {
++        const unsigned cid = vehicle->getTemplate()->getClassID();
++        IObject* const body = player->getDefaultVehicle();       // 0 once killed
++        unsigned kind = 3;
++        // the free camera answers IID_IPlayerControlObject through a protected base: classify it first
++        if (cid == CID_FreeCameraTemplate || vehicle == player->getFreeCamera()) kind = 1;
++        else if (cid == CID_SoldierTemplate && vehicle == body) kind = 2;
++        else if (cid == CID_ParachuteTemplate) kind = 4;
++        else if (cid == CID_LadderContainerTemplate || cid == CID_ZiplineContainerTemplate
++                 || cid == CID_GrapplingHookRopeContainerTemplate) {
++            kind = 5;
++            context |= (cid == CID_ZiplineContainerTemplate ? 1u : cid == CID_GrapplingHookRopeContainerTemplate ? 2u : 0u) << 20;
++        }
++        state = kind;
++        if (player->getIsAlive()) state |= 1u << 3;
++        if (player->getIsManDown()) state |= 1u << 4;
++        ISoldier* const soldier = body ? static_cast<ISoldier*>(body->queryInterface(IID_ISoldier)) : 0;
++        if (kind == 2 && soldier && soldier->getIsSkyDiving()) {
++            state |= 1u << 5;
++            const Vec3& at = vehicle->getAbsolutePosition();
++            IHeightmapCluster* const ground = static_cast<IHeightmapCluster*>(heightmapCluster);
++            const float surface = ground ? std::max(ground->getHeightInWorldCoords(at.x, at.z),
++                                                    ground->getWaterLevelInWorldCoords(at.x, at.z)) : at.y - 3.0f;
++            if (at.y >= surface + 2.0f && soldier->getItem(9)) state |= 1u << 6;
++        }
++        if (soldier && kind != 1) {
++            for (int slot = 1; slot <= 9; ++slot)
++                if (soldier->getItem(slot)) context |= 1u << slot;
++            context |= (static_cast<unsigned>(soldier->getPose()) & 3u) << 14;
++        }
++        if (kind >= 2 && kind <= 4) {
++            if (IPlayerControlObject* const seat = iosControlOf(vehicle)) {
++                const int number = seat->getPcoId();             // 0 = driver/pilot (F1)
++                if (kind == 3 && number == 0) state |= 1u << 7;
++                if (kind != 2 && seat->isChildSoldierActive()) state |= 1u << 8;
++                for (int channel = 0; channel < 3; ++channel) {  // fire, alt-fire, flares/smoke
++                    const std::vector<IObject*>* const list =
++                        static_cast<const std::vector<IObject*>*>(seat->getWeapons(channel));
++                    if (list && !list->empty()) state |= 1u << (9 + channel);
++                    if (list && list->size() > 1) state |= 1u << 12;
++                }
++                if (kind == 3) state |= 1u << 13;                // E leaves the seat
++                state |= static_cast<unsigned>(std::min(std::max(number, 0), 15)) << 16;
++                if (IObject* const active = seat->getActiveWeapon(0)) {
++                    if (!(active->getFlags() & 1u)) state |= 1u << 15;
++                    if (IWeaponObject* const w = static_cast<IWeaponObject*>(active->queryInterface(IID_IWeaponObject))) {
++                        const int size = w->getMagSize(), inside = w->getMag0Size();
++                        const int mags = w->getCurrentNrOfMags(), most = w->getMaxNrOfMags();
++                        const bool reloading = w->isReloading();
++                        weapon = 1u;
++                        if (w->getZoomFactor(1) > 0.0f) weapon |= 1u << 1;
++                        if (w->getZoom() != 0) weapon |= 1u << 2;
++                        if (size > 1 && inside < size && (most < 0 || mags > 1) && !reloading) weapon |= 1u << 3;
++                        if (reloading) weapon |= 1u << 4;
++                        if (w->getAltFireInput() != io::PINone) weapon |= 1u << 5;
++                        if (size > 1) weapon |= 1u << 6;
++                        weapon |= (size < 0 ? 255u : static_cast<unsigned>(std::min(std::max(inside, 0), 254))) << 8;
++                        weapon |= (most < 0 ? 255u : static_cast<unsigned>(std::min(std::max(mags - 1, 0), 254))) << 16;
++                        weapon |= (static_cast<unsigned>(w->getItemIndex()) & 15u) << 24;
++                    }
++                }
++            }
++            if (kind == 3 || kind == 4) {
++                IObject* const root = getRootParent(vehicle);
++                if (IPlayerControlObject* const owner =
++                        root ? static_cast<IPlayerControlObject*>(root->queryInterface(IID_IPlayerControlObject)) : 0) {
++                    if (const std::map<int, IPlayerControlObject*>* const all = owner->getPcos()) {
++                        state |= static_cast<unsigned>(std::min<std::size_t>(all->size(), 15)) << 20;
++                        for (std::map<int, IPlayerControlObject*>::const_iterator it = all->begin(); it != all->end(); ++it)
++                            if (it->first >= 0 && it->first < 8 && it->second) {
++                                seats |= 1u << it->first;
++                                if (it->second->isOccupied()) seats |= 1u << (8 + it->first);
++                            }
++                    }
++                }
++                if (kind == 3 && root && root->getTemplate()) {
++                    if (const IPlayerControlObjectTemplate* const t = static_cast<const IPlayerControlObjectTemplate*>(
++                            root->getTemplate()->queryInterface(IID_IPlayerControlObjectTemplate)))
++                        category = static_cast<unsigned>(t->getVehicleCategory()) & 7u;
++                    if (IObjectComponent* const hud = root->getVehicleHudComponent())
++                        if (VehicleHudInfo* const info = static_cast<IVehicleHudComp*>(hud)->getHudInfo())
++                            context = (context & ~(15u << 16)) | ((static_cast<unsigned>(info->vehicleType) & 15u) << 16);
++                }
++            }
++        }
++        s_searchIn -= delta;
++        if (s_searchIn <= 0.0f) {
++            s_searchIn = 0.25f;
++            s_nearby = 0;
++            if (player->getIsAlive() && !player->getIsManDown() && body && (kind == 2 || kind == 4)) {
++                if (BFfindEntryPoint(body->getAbsolutePosition(), 3.0f, player->getTeam(), player, true, true, true))
++                    s_nearby |= 1u << 13;                        // E enters a vehicle
++                if (kind == 2 && findKitObject(body->getAbsolutePosition(), 3.0f))
++                    s_nearby |= 1u << 14;                        // G picks up a kit
++            }
++        }
++        if (kind == 2 || kind == 4) state |= s_nearby;
++        if (player->getIsCommander()) context |= 1u << 11;
++        if (player->getIsSquadLeader()) context |= 1u << 12;
++        if (player->getSquadId() > 0) context |= 1u << 13;
++    }
++    if (question) context |= 1u << 10;
++    seats |= (++s_frames & 0xffffu) << 16;
++    state |= category << 24;
++    state |= static_cast<unsigned>(hudMode & 31) << 27;
++    g_iosPlayer.store(static_cast<int>(state), std::memory_order_relaxed);
++    g_iosWeapon.store(static_cast<int>(weapon), std::memory_order_relaxed);
++    g_iosSeats.store(static_cast<int>(seats), std::memory_order_relaxed);
++    g_iosContext.store(static_cast<int>(context), std::memory_order_relaxed);
++}
++#endif
+ } // namespace
+ 
+ bool BF2HudManager::update(float delta, world::IPlayer* player, Vec3 direction)
+ {
++#if defined(BF2_IOS_PORT)
++    // [CHOSEN, not recovered] iOS port: the touch controls' view of the local player (see above).
++    publishIosPlayer(menuLogic ? 0 : player, getMode(), delta, m_field100 && m_field100->selectQuestion());
++#endif
+     if (menuLogic) return false;
+     // [CHOSEN, not recovered] Issue #33: map/crosshair updates see the current projection.
+     if (ref2System) ref2System->refreshHudLayout();
+diff --git a/Code/BF2/Platform/Gfx/Effect/CMakeLists.txt b/Code/BF2/Platform/Gfx/Effect/CMakeLists.txt
+index b7e46c9e..52a6b06d 100644
+--- a/Code/BF2/Platform/Gfx/Effect/CMakeLists.txt
++++ b/Code/BF2/Platform/Gfx/Effect/CMakeLists.txt
+@@ -117,7 +117,7 @@ endif()
+ set(BF2_FX_NATIVE_AVAILABLE ${BF2_FX_NATIVE_AVAILABLE} PARENT_SCOPE)
+ # Only the client needs the compiler; server-only builds (bf2, bf2_aidll) configure and build
+ # without it. Building bf2_client without it stops at once with this message.
+-if(NOT BF2_FX_NATIVE_AVAILABLE AND TARGET bf2_client AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
++if(NOT BF2_FX_NATIVE_AVAILABLE AND TARGET bf2_client AND CMAKE_SYSTEM_NAME MATCHES "^(Darwin|iOS)$")
+     string(CONCAT _fx_missing_message
+         "The macOS client requires native effect compilation (BF2_FX_NATIVE).\n"
+         "Missing or incompatible ${CMAKE_OSX_ARCHITECTURES} vkd3d-shader/MojoShader dependencies at: ${_nd}\n"
+@@ -240,7 +240,7 @@ if(BF2_FX_NATIVE_AVAILABLE)
+     endif()
+     # [CHOSEN, not recovered] Headless check of a wait for a build with a caller service (Native.h,
+     # Service; the macOS client is its user): no game, window, GPU or effect cache is started.
+-    if(APPLE)
++    if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+         add_executable(bf2_fx_wait_check EXCLUDE_FROM_ALL "${BF2_FX_REPO}/Code/Tests/macos_fx_runtime/native_wait.cpp")
+         target_link_libraries(bf2_fx_wait_check PRIVATE bf2_fx_native_compiler)
+         target_compile_definitions(bf2_fx_wait_check PRIVATE DEDICATED=0 BF2_IMAGE_RENDDX9=1)
+diff --git a/Code/BF2/Platform/Gfx/Metal/DrawBridge.inc b/Code/BF2/Platform/Gfx/Metal/DrawBridge.inc
+index b07d5f3d..d4bca74a 100644
+--- a/Code/BF2/Platform/Gfx/Metal/DrawBridge.inc
++++ b/Code/BF2/Platform/Gfx/Metal/DrawBridge.inc
+@@ -92,7 +92,12 @@ static id<MTLTexture> unboundTexture(Frame* f, unsigned kind)
+     MTLTextureDescriptor* d = [MTLTextureDescriptor new];
+     d.textureType = kind == 1 ? MTLTextureTypeCube : kind == 2 ? MTLTextureType3D : MTLTextureType2D;
+     d.pixelFormat = MTLPixelFormatRGBA8Unorm; d.width = d.height = d.depth = 1;
+-    d.storageMode = MTLStorageModeManaged; d.usage = MTLTextureUsageShaderRead;
++#if TARGET_OS_IPHONE
++    d.storageMode = MTLStorageModeShared;
++#else
++    d.storageMode = MTLStorageModeManaged;
++#endif
++    d.usage = MTLTextureUsageShaderRead;
+     t = [f->device newTextureWithDescriptor:d];
+     const std::uint8_t black[4] = {0, 0, 0, 255};
+     for (unsigned s = 0; s < (kind == 1 ? 6u : 1u); ++s)
+diff --git a/Code/BF2/Platform/Gfx/Metal/MetalBridge.mm b/Code/BF2/Platform/Gfx/Metal/MetalBridge.mm
+index 4c2ec6c9..9f923a92 100644
+--- a/Code/BF2/Platform/Gfx/Metal/MetalBridge.mm
++++ b/Code/BF2/Platform/Gfx/Metal/MetalBridge.mm
+@@ -4,10 +4,15 @@
+ #include "DrawBridge.h"
+ #include "EffectShaders.h"          // drawTraceLabel: the effect pass a compile belongs to
+ #include "../../macOS/HitchTrace.h" // [CHOSEN] BF2_HITCH_TRACE (port addition, measurement)
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++#import <UIKit/UIKit.h>
++#else
+ #import <AppKit/AppKit.h>
++#include <IOKit/IOKitLib.h>
++#endif
+ #import <QuartzCore/CAMetalLayer.h>
+ #import <Metal/Metal.h>
+-#include <IOKit/IOKitLib.h>
+ #include <CommonCrypto/CommonDigest.h>
+ #include <pthread.h>
+ #include <pthread/qos.h>
+@@ -31,6 +36,12 @@
+ #include <mutex>
+ #include <condition_variable>
+ 
++#if TARGET_OS_IPHONE
++extern "C" __attribute__((weak)) bool bf2IosIsBackgrounded() { return false; }
++using BF2NativeView = UIView;
++#else
++using BF2NativeView = NSView;
++#endif
+ namespace bf2metal {
+ [[noreturn]] void frontier(const char* method)
+ {
+@@ -41,13 +52,20 @@ namespace bf2metal {
+ void mainThread(const char* method)
+ {
+     if (![NSThread isMainThread]) {
+-        std::fprintf(stderr, "[FRONTIER] %s reached: Metal/AppKit requires the main thread\n", method);
++        std::fprintf(stderr, "[FRONTIER] %s reached: Metal/UIKit requires the main thread\n", method);
+         std::fflush(stderr);
+         std::abort();
+     }
+ }
+ struct Adapter { id<MTLDevice> device; };
+-struct Texture { id<MTLTexture> object; unsigned format; };
++struct Texture {
++    id<MTLTexture> object;
++    unsigned format;
++#if TARGET_OS_IPHONE
++    // Compact BC1/BC2/BC3 blocks kept for D3D9 LockRect readbacks (iOS GPUs unpack BC -> RGBA8).
++    std::map<std::pair<unsigned, unsigned>, std::vector<unsigned char>> blocks;
++#endif
++};
+ struct DrawableRequest {
+     std::mutex mutex;
+     std::condition_variable condition;
+@@ -56,7 +74,7 @@ struct DrawableRequest {
+ };
+ struct Frame {
+     id<MTLDevice> device;
+-    NSView* view;
++    BF2NativeView* view;
+     CAMetalLayer* layer;
+     id<MTLCommandQueue> queue;
+     id<MTLTexture> color, depth;
+@@ -106,6 +124,7 @@ Adapter* createAdapter()
+ }
+ void destroyAdapter(Adapter* a) { mainThread("IDirect3D9::Release"); delete a; }
+ const char* adapterName(Adapter* a) { mainThread("IDirect3D9::GetAdapterIdentifier"); return a->device.name.UTF8String; }
++#if !TARGET_OS_IPHONE
+ // A 32-bit little-endian IORegistry data property ("vendor-id", "device-id" of a PCI device).
+ static bool registryWord(io_registry_entry_t e, CFStringRef key, unsigned& out)
+ {
+@@ -121,6 +140,7 @@ static bool registryWord(io_registry_entry_t e, CFStringRef key, unsigned& out)
+     CFRelease(v);
+     return ok;
+ }
++#endif
+ // [CHOSEN, not recovered] Owner decision 2026-11-12: the adapter reports the real GPU vendor and
+ // device. Intel and AMD GPUs are PCI devices: the MTLDevice's IORegistry entry or one of its
+ // ancestors carries "vendor-id"/"device-id". Apple silicon GPUs (AGX) have no PCI identity: they
+@@ -129,6 +149,7 @@ void adapterPciIds(Adapter* a, unsigned& vendor, unsigned& device)
+ {
+     mainThread("IDirect3D9::GetAdapterIdentifier");
+     vendor = 0x106B; device = 0;
++#if !TARGET_OS_IPHONE
+     io_registry_entry_t e = IOServiceGetMatchingService(MACH_PORT_NULL, IORegistryEntryIDMatching(a->device.registryID));
+     for (int depth = 0; e && depth < 8; ++depth) {
+         unsigned v = 0, d = 0;
+@@ -144,13 +165,27 @@ void adapterPciIds(Adapter* a, unsigned& vendor, unsigned& device)
+         e = k == KERN_SUCCESS ? parent : 0;
+     }
+     if (e) IOObjectRelease(e);
++#else
++    (void)a;
++#endif
+ }
+ bool supportsSamples(Adapter* a, unsigned samples)
+ {
+     mainThread("IDirect3D9::CheckDeviceMultiSampleType");
+     return samples >= 2 && samples <= 16 && [a->device supportsTextureSampleCount:samples];
+ }
+-bool supportsBC(Adapter* a) { mainThread("IDirect3D9::CheckDeviceFormat"); return a->device.supportsBCTextureCompression; }
++bool supportsBC(Adapter* a)
++{
++    mainThread("IDirect3D9::CheckDeviceFormat");
++#if TARGET_OS_IPHONE
++    // [CHOSEN, not recovered] iOS Metal exposes no BC pixel formats; ResourceBridge.inc unpacks
++    // DXT1/DXT3/DXT5 to RGBA8 on upload so Direct3DCreate9 accepts the Apple GPU.
++    (void)a;
++    return true;
++#else
++    return a->device.supportsBCTextureCompression;
++#endif
++}
+ unsigned availableTextureMemory(Frame* f)
+ {
+     mainThread("IDirect3DDevice9::GetAvailableTextureMem");
+@@ -158,6 +193,9 @@ unsigned availableTextureMemory(Frame* f)
+     return bytes > 0xffff0000ull ? 0xffff0000u : unsigned(bytes & ~0xfffffull); // D3D9 rounds to 1 MB
+ }
+ 
++#if TARGET_OS_IPHONE
++static Frame* g_iosActiveFrame = nullptr;
++#endif
+ static void endDraws(Frame* f);
+ // [CHOSEN, not recovered] Binds a pass's colour attachment; the multisampled back buffer is
+ // drawn into colorMS, which resolves into color once something reads color (resolveBackBuffer):
+@@ -376,10 +414,14 @@ bool reset(Frame* f, unsigned width, unsigned height, bool vsync, bool depth, un
+         }
+         id<MTLTexture> z = nil;
+         if (depth) {
+-            // Native D24S8 on Intel; Apple GPUs use D32Float+S8 storage for the D24S8
+-            // contract. Clear depth is quantized to 24 normalized bits below.
++            // Native D24S8 on Intel; Apple GPUs (and all iOS devices) use D32Float+S8 storage for
++            // the D24S8 contract. Clear depth is quantized to 24 normalized bits below.
++#if TARGET_OS_IPHONE
++            desc.pixelFormat = MTLPixelFormatDepth32Float_Stencil8;
++#else
+             desc.pixelFormat = f->device.depth24Stencil8PixelFormatSupported
+                 ? MTLPixelFormatDepth24Unorm_Stencil8 : MTLPixelFormatDepth32Float_Stencil8;
++#endif
+             desc.usage = MTLTextureUsageRenderTarget;
+             if (samples > 1) { desc.textureType = MTLTextureType2DMultisample; desc.sampleCount = samples; }
+             z = [f->device newTextureWithDescriptor:desc];
+@@ -388,7 +430,11 @@ bool reset(Frame* f, unsigned width, unsigned height, bool vsync, bool depth, un
+         f->layer.device = f->device;
+         f->layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+         f->layer.framebufferOnly = NO; // Present blits into the drawable.
++#if !TARGET_OS_IPHONE
+         f->layer.displaySyncEnabled = vsync;
++#else
++        (void)vsync;
++#endif
+         f->layer.drawableSize = CGSizeMake(width, height);
+         f->color = color;
+         f->colorMS = colorMS;
+@@ -413,8 +459,8 @@ Frame* createFrame(Adapter* a, void* view, unsigned width, unsigned height, bool
+ {
+     mainThread("IDirect3D9::CreateDevice");
+     @autoreleasepool {
+-        NSView* nativeView = (__bridge NSView*)view;
+-        if (!nativeView || ![nativeView isKindOfClass:[NSView class]] ||
++        BF2NativeView* nativeView = (__bridge BF2NativeView*)view;
++        if (!nativeView || ![nativeView isKindOfClass:[BF2NativeView class]] ||
+             ![nativeView.layer isKindOfClass:[CAMetalLayer class]]) return nullptr;
+         Frame* f = new (std::nothrow) Frame;
+         if (!f) return nullptr;
+@@ -423,12 +469,18 @@ Frame* createFrame(Adapter* a, void* view, unsigned width, unsigned height, bool
+         f->layer = (CAMetalLayer*)nativeView.layer;
+         f->queue = [f->device newCommandQueue];
+         if (!f->queue || !reset(f, width, height, vsync, depth, samples)) { delete f; return nullptr; }
++#if TARGET_OS_IPHONE
++        g_iosActiveFrame = f;
++#endif
+         return f;
+     }
+ }
+ void destroyFrame(Frame* f)
+ {
+     mainThread("IDirect3DDevice9::Release");
++#if TARGET_OS_IPHONE
++    if (g_iosActiveFrame == f) g_iosActiveFrame = nullptr;
++#endif
+     @autoreleasepool { finish(f); framesSummary(f); destroyDraws(f); destroyPrebuild(f); delete f; }
+ }
+ void dimensions(Frame* f, unsigned& width, unsigned& height)
+@@ -447,11 +499,16 @@ bool renderable(Frame* f)
+ {
+     mainThread("bf2metal::renderable");
+     // [CHOSEN, not recovered] Hidden windows remain usable by the GPU harness;
+-    // miniaturized, detached or zero-sized views/layers cannot recover yet.
++    // miniaturized, detached, backgrounded or zero-sized views/layers cannot recover yet.
+     const CGSize size = f->layer.drawableSize;
+-    const NSSize bounds = f->view.bounds.size;
++    const CGSize bounds = f->view.bounds.size;
++#if TARGET_OS_IPHONE
++    return f->view.window && !f->view.hidden && !bf2IosIsBackgrounded() &&
++        size.width > 0 && size.height > 0 && bounds.width > 0 && bounds.height > 0;
++#else
+     return f->view.window && !f->view.window.miniaturized &&
+         size.width > 0 && size.height > 0 && bounds.width > 0 && bounds.height > 0;
++#endif
+ }
+ #if defined(BF2_METAL_DEVICE_TESTING)
+ void armCommandBufferFailure(Frame* f)
+@@ -532,6 +589,20 @@ void presentCaptureWrite(PresentCapture* c, id<MTLCommandBuffer> done)
+     if(done) [done waitUntilCompleted];
+     const char* dir=std::getenv("BF2_PRESENT_PNG");
+     const unsigned char* bgra=static_cast<const unsigned char*>(c->buffer.contents);
++#if TARGET_OS_IPHONE
++    std::vector<unsigned char> rgba(std::size_t(c->width)*c->height*4);
++    for(size_t i=0, n=size_t(c->width)*c->height; i<n; ++i) {
++        rgba[4*i]=bgra[4*i+2]; rgba[4*i+1]=bgra[4*i+1]; rgba[4*i+2]=bgra[4*i]; rgba[4*i+3]=255;
++    }
++    CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
++    CGContextRef ctx=CGBitmapContextCreate(rgba.data(),c->width,c->height,8,std::size_t(c->width)*4,cs,
++        kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
++    CGImageRef img=ctx?CGBitmapContextCreateImage(ctx):nullptr;
++    NSData* png=img?UIImagePNGRepresentation([UIImage imageWithCGImage:img]):nil;
++    if(img) CGImageRelease(img);
++    if(ctx) CGContextRelease(ctx);
++    if(cs) CGColorSpaceRelease(cs);
++#else
+     NSBitmapImageRep* rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr pixelsWide:c->width
+         pixelsHigh:c->height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+         colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:NSInteger(c->width)*4 bitsPerPixel:32];
+@@ -540,6 +611,7 @@ void presentCaptureWrite(PresentCapture* c, id<MTLCommandBuffer> done)
+         rgba[4*i]=bgra[4*i+2]; rgba[4*i+1]=bgra[4*i+1]; rgba[4*i+2]=bgra[4*i]; rgba[4*i+3]=255;
+     }
+     NSData* png=[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
++#endif
+     char path[1024];
+     if(c->label[0]) std::snprintf(path,sizeof(path),"%s/present_%05u_%s.png",dir,c->index,c->label);
+     else std::snprintf(path,sizeof(path),"%s/present_%05u.png",dir,c->index);
+@@ -551,8 +623,8 @@ PresentResult present(Frame* f,void* window,bool doNotWait)
+ {
+     mainThread("IDirect3DDevice9::Present");
+     @autoreleasepool {
+-        NSView* view=window?(__bridge NSView*)window:f->view;
+-        if(![view isKindOfClass:[NSView class]] || ![view.layer isKindOfClass:[CAMetalLayer class]])
++        BF2NativeView* view=window?(__bridge BF2NativeView*)window:f->view;
++        if(![view isKindOfClass:[BF2NativeView class]] || ![view.layer isKindOfClass:[CAMetalLayer class]])
+             return PresentResult::invalidWindow;
+         CAMetalLayer* layer=(CAMetalLayer*)view.layer;
+         // Device-loss latch (g3d): a miniaturized/detached/zero-sized view or a failed
+@@ -576,7 +648,10 @@ PresentResult present(Frame* f,void* window,bool doNotWait)
+             f->presentation=nil;
+         }
+         layer.device=f->device; layer.pixelFormat=MTLPixelFormatBGRA8Unorm;
+-        layer.framebufferOnly=NO; layer.displaySyncEnabled=f->layer.displaySyncEnabled;
++        layer.framebufferOnly=NO;
++#if !TARGET_OS_IPHONE
++        layer.displaySyncEnabled=f->layer.displaySyncEnabled;
++#endif
+         if(layer.drawableSize.width<=0 || layer.drawableSize.height<=0) return PresentResult::lost;
+         auto& request=f->drawableRequests[(__bridge void*)layer];
+         if(!request) request=std::make_shared<DrawableRequest>();
+@@ -659,3 +734,11 @@ PresentResult present(Frame* f,void* window,bool doNotWait)
+     }
+ }
+ }
++#if TARGET_OS_IPHONE
++extern "C" void bf2IosDrainMetal()
++{
++    if ([NSThread isMainThread] && bf2metal::g_iosActiveFrame) {
++        @autoreleasepool { bf2metal::finish(bf2metal::g_iosActiveFrame); }
++    }
++}
++#endif
+diff --git a/Code/BF2/Platform/Gfx/Metal/ResourceBridge.inc b/Code/BF2/Platform/Gfx/Metal/ResourceBridge.inc
+index 2d6d33f7..64ea9dd8 100644
+--- a/Code/BF2/Platform/Gfx/Metal/ResourceBridge.inc
++++ b/Code/BF2/Platform/Gfx/Metal/ResourceBridge.inc
+@@ -38,9 +38,16 @@ static MTLPixelFormat pixelFormat(unsigned f) {
+     case 115: return MTLPixelFormatRG32Float;
+     case 116: return MTLPixelFormatRGBA32Float;
+     default:
++#if TARGET_OS_IPHONE
++        // [CHOSEN, not recovered] iOS Metal exposes no BC1/BC2/BC3 pixel formats; DXT1/3/5 are
++        // unpacked to RGBA8 on upload in transferSingle() / uploadRegion().
++        if (f == fourCC('D','X','T','1') || f == fourCC('D','X','T','3') || f == fourCC('D','X','T','5'))
++            return MTLPixelFormatRGBA8Unorm;
++#else
+         if (f == fourCC('D','X','T','1')) return MTLPixelFormatBC1_RGBA;
+         if (f == fourCC('D','X','T','3')) return MTLPixelFormatBC2_RGBA;
+         if (f == fourCC('D','X','T','5')) return MTLPixelFormatBC3_RGBA;
++#endif
+         return MTLPixelFormatRGBA8Unorm;
+     }
+ }
+@@ -48,7 +55,11 @@ static unsigned nativeBytes(unsigned f) {
+     switch (f) {
+     case 20: case 23: case 24: case 25: case 26: case 28: case 30: case 50: case 51: return 4;
+     case 34: case 81: return 8;
+-    default: return formatBytes(f);
++    default:
++#if TARGET_OS_IPHONE
++        if (formatBlock(f) == 4) return 4;
++#endif
++        return formatBytes(f);
+     }
+ }
+ Texture* createTexture(Frame* frame,unsigned w,unsigned h,unsigned d,unsigned levels,unsigned kind,unsigned f,unsigned usage,unsigned samples) {
+@@ -243,7 +254,11 @@ static bool blitBytes(Frame* f,Texture* t,unsigned level,unsigned slice,id<MTLBu
+ // [CHOSEN, not recovered] The single-sample resolve of a multisampled colour surface, in a
+ // temporary texture: what StretchRect from a multisampled render target reads (D3D9 resolves).
+ static id<MTLTexture> resolvedCopy(Frame* f,id<MTLTexture> ms) {
+-    if (ms.pixelFormat==MTLPixelFormatDepth24Unorm_Stencil8 || ms.pixelFormat==MTLPixelFormatDepth32Float_Stencil8 ||
++    if (
++#if !TARGET_OS_IPHONE
++        ms.pixelFormat==MTLPixelFormatDepth24Unorm_Stencil8 ||
++#endif
++        ms.pixelFormat==MTLPixelFormatDepth32Float_Stencil8 ||
+         ms.pixelFormat==MTLPixelFormatDepth16Unorm)
+         frontier("IDirect3DDevice9 readback of a multisampled depth/stencil surface");
+     MTLTextureDescriptor* d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:ms.pixelFormat
+@@ -278,6 +293,69 @@ bool transfer(Frame* f,Texture* t,unsigned level,unsigned slice,void* bytes,unsi
+         return !upload || t->object!=f->color || !f->colorMS || seedBackBufferSamples(f);
+     }
+ }
++#if TARGET_OS_IPHONE
++// [CHOSEN, not recovered] iOS port: decode BC1/BC2/BC3 (DXT1/DXT3/DXT5) 4x4 blocks to RGBA8.
++static void dxtColorBlock(const unsigned char* b, unsigned char out[16][4], bool dxt1) {
++    const unsigned c0 = b[0] | (unsigned(b[1]) << 8), c1 = b[2] | (unsigned(b[3]) << 8);
++    unsigned char p[4][4];
++    auto rgb = [](unsigned c, unsigned char* o) {
++        o[0] = std::uint8_t(expand((c >> 11) & 31, 31));
++        o[1] = std::uint8_t(expand((c >> 5) & 63, 63));
++        o[2] = std::uint8_t(expand(c & 31, 31));
++        o[3] = 255;
++    };
++    rgb(c0, p[0]);
++    rgb(c1, p[1]);
++    if (!dxt1 || c0 > c1) {
++        for (int i = 0; i < 3; ++i) {
++            p[2][i] = std::uint8_t((2 * p[0][i] + p[1][i] + 1) / 3);
++            p[3][i] = std::uint8_t((p[0][i] + 2 * p[1][i] + 1) / 3);
++        }
++        p[2][3] = p[3][3] = 255;
++    } else {
++        for (int i = 0; i < 3; ++i) { p[2][i] = std::uint8_t((p[0][i] + p[1][i]) / 2); p[3][i] = 0; }
++        p[2][3] = 255; p[3][3] = 0;
++    }
++    const std::uint32_t bits = std::uint32_t(b[4]) | (std::uint32_t(b[5]) << 8) |
++                               (std::uint32_t(b[6]) << 16) | (std::uint32_t(b[7]) << 24);
++    for (int i = 0; i < 16; ++i) std::memcpy(out[i], p[(bits >> (2 * i)) & 3], 4);
++}
++static void dxtDecodeBlock(unsigned f, const unsigned char* b, unsigned char out[16][4]) {
++    if (f == fourCC('D','X','T','1')) { dxtColorBlock(b, out, true); return; }
++    dxtColorBlock(b + 8, out, false);
++    if (f == fourCC('D','X','T','3')) {
++        for (int i = 0; i < 16; ++i) out[i][3] = std::uint8_t(((b[i / 2] >> (4 * (i & 1))) & 15) * 17);
++        return;
++    }
++    unsigned a[8];
++    a[0] = b[0]; a[1] = b[1];
++    if (a[0] > a[1]) for (int i = 1; i < 7; ++i) a[i + 1] = ((7 - i) * a[0] + i * a[1] + 3) / 7;
++    else { for (int i = 1; i < 5; ++i) a[i + 1] = ((5 - i) * a[0] + i * a[1] + 2) / 5; a[6] = 0; a[7] = 255; }
++    std::uint64_t bits = 0;
++    for (int i = 0; i < 6; ++i) bits |= std::uint64_t(b[2 + i]) << (8 * i);
++    for (int i = 0; i < 16; ++i) out[i][3] = std::uint8_t(a[(bits >> (3 * i)) & 7]);
++}
++static void dxtDecodeSlice(unsigned f, const unsigned char* src, unsigned pitch, unsigned w, unsigned h,
++                           unsigned char* dst, unsigned dstRow) {
++    const unsigned bw = (w + 3) / 4, bh = (h + 3) / 4, bsize = formatBytes(f);
++    unsigned char px[16][4];
++    for (unsigned by = 0; by < bh; ++by) {
++        for (unsigned bx = 0; bx < bw; ++bx) {
++            dxtDecodeBlock(f, src + std::size_t(by) * pitch + std::size_t(bx) * bsize, px);
++            for (unsigned py = 0; py < 4; ++py) {
++                const unsigned Y = by * 4 + py;
++                if (Y >= h) break;
++                unsigned char* outRow = dst + std::size_t(Y) * dstRow;
++                for (unsigned px_i = 0; px_i < 4; ++px_i) {
++                    const unsigned X = bx * 4 + px_i;
++                    if (X >= w) break;
++                    std::memcpy(outRow + std::size_t(X) * 4, px[py * 4 + px_i], 4);
++                }
++            }
++        }
++    }
++}
++#endif
+ static bool transferSingle(Frame* f,Texture* t,unsigned level,unsigned slice,void* bytes,unsigned pitch,unsigned image,bool upload) {
+     @autoreleasepool {
+         if ((!upload && !finish(f)) || !t || !t->object) return false;
+@@ -285,12 +363,34 @@ static bool transferSingle(Frame* f,Texture* t,unsigned level,unsigned slice,voi
+         const unsigned h=std::max(1u,unsigned(t->object.height)>>level);
+         const unsigned d=std::max(1u,unsigned(t->object.depth)>>level);
+         const unsigned block=formatBlock(t->format), bpp=nativeBytes(t->format);
++        auto* cpu=static_cast<unsigned char*>(bytes);
++#if TARGET_OS_IPHONE
++        if (block == 4) {
++            const unsigned blockRows = (h + 3) / 4;
++            const std::size_t rawSize = d > 1 ? std::size_t(image) * (d - 1) + std::size_t(pitch) * blockRows
++                                              : std::size_t(pitch) * blockRows;
++            if (!upload) {
++                auto it = t->blocks.find({level, slice});
++                if (it == t->blocks.end()) std::memset(cpu, 0, rawSize);
++                else std::memcpy(cpu, it->second.data(), std::min(it->second.size(), rawSize));
++                return true;
++            }
++            t->blocks[{level, slice}].assign(cpu, cpu + rawSize);
++            const unsigned row = (w * 4 + 255) & ~255u;
++            const unsigned sliceBytes = row * h;
++            id<MTLBuffer> staging = [f->device newBufferWithLength:std::size_t(sliceBytes) * d options:MTLResourceStorageModeShared];
++            if (!staging) return false;
++            auto* gpu = static_cast<unsigned char*>(staging.contents);
++            for (unsigned z = 0; z < d; ++z)
++                dxtDecodeSlice(t->format, cpu + std::size_t(z) * image, pitch, w, h, gpu + std::size_t(z) * sliceBytes, row);
++            return blitBytes(f, t, level, slice, staging, row, sliceBytes, MTLSizeMake(w, h, d), true, MTLBlitOptionNone);
++        }
++#endif
+         const unsigned rows=(h+block-1)/block, columns=(w+block-1)/block;
+         const unsigned row=(columns*bpp+255)&~255u, sliceBytes=row*rows;
+         const MTLSize size=MTLSizeMake(w,h,d);
+         id<MTLBuffer> staging=[f->device newBufferWithLength:std::size_t(sliceBytes)*d options:MTLResourceStorageModeShared];
+         if (!staging) return false;
+-        auto* cpu=static_cast<unsigned char*>(bytes);
+         auto* gpu=static_cast<unsigned char*>(staging.contents);
+         if (t->format==75) {
+             // D24S8 is not lockable in D3D9; the private bridge's chosen readback representation
+@@ -333,11 +433,27 @@ bool uploadRegion(Frame* f,Texture* t,unsigned level,unsigned slice,unsigned x,u
+     @autoreleasepool {
+         if (!t || !t->object || t->format==75 || !w || !h) return false;
+         const unsigned block=formatBlock(t->format), bpp=nativeBytes(t->format), size=formatBytes(t->format);
++        auto* cpu=static_cast<unsigned char*>(const_cast<void*>(bytes));
++#if TARGET_OS_IPHONE
++        if (block == 4) {
++            const unsigned row = (w * 4 + 255) & ~255u;
++            id<MTLBuffer> staging = [f->device newBufferWithLength:std::size_t(row) * h options:MTLResourceStorageModeShared];
++            if (!staging) return false;
++            dxtDecodeSlice(t->format, cpu, pitch, w, h, static_cast<unsigned char*>(staging.contents), row);
++            if (!commands(f) || (t->object == f->color && !resolveBackBuffer(f))) return false;
++            auto blit = [f->commands blitCommandEncoder];
++            if (!blit) return false;
++            [blit copyFromBuffer:staging sourceOffset:0 sourceBytesPerRow:row sourceBytesPerImage:std::size_t(row) * h
++                sourceSize:MTLSizeMake(w, h, 1) toTexture:t->object destinationSlice:slice destinationLevel:level
++                destinationOrigin:MTLOriginMake(x, y, 0)];
++            [blit endEncoding];
++            return t->object != f->color || !f->colorMS || seedBackBufferSamples(f);
++        }
++#endif
+         const unsigned rows=(h+block-1)/block, columns=(w+block-1)/block;
+         const unsigned row=(columns*bpp+255)&~255u;
+         id<MTLBuffer> staging=[f->device newBufferWithLength:std::size_t(row)*rows options:MTLResourceStorageModeShared];
+         if (!staging) return false;
+-        auto* cpu=static_cast<unsigned char*>(const_cast<void*>(bytes));
+         auto* gpu=static_cast<unsigned char*>(staging.contents);
+         for (unsigned r=0;r<rows;++r) {
+             auto* a=cpu+std::size_t(r)*pitch; auto* b=gpu+std::size_t(r)*row;
+diff --git a/Code/BF2/Platform/Gfx/Metal/Resources.inc b/Code/BF2/Platform/Gfx/Metal/Resources.inc
+index 1c6a414c..ee3333dd 100644
+--- a/Code/BF2/Platform/Gfx/Metal/Resources.inc
++++ b/Code/BF2/Platform/Gfx/Metal/Resources.inc
+@@ -144,8 +144,14 @@ struct Plane {
+         return !image->native || bf2metal::transfer(frame,image->native,level,slice,bytes.data(),pitch(),slicePitch(),false);
+     }
+     bool write() {
+-        return !image->native || bf2metal::transfer(frame,image->native,level,slice,bytes.data(),pitch(),slicePitch(),true);
+-    }
++        if(!image->native) return true;
++        const bool ok=bf2metal::transfer(frame,image->native,level,slice,bytes.data(),pitch(),slicePitch(),true);
++        release();
++        return ok;
++    }
++    // [CHOSEN, not recovered] iOS port: drop the CPU copy of a GPU-backed plane once uploaded so
++    // large maps do not keep two full copies of every texture level in unified memory.
++    void release() { if(image->native) std::vector<unsigned char>().swap(bytes); }
+     D3DSURFACE_DESC desc() const {
+         return {format,D3DRTYPE_SURFACE,usage,pool,samples>1?D3DMULTISAMPLE_TYPE(samples):D3DMULTISAMPLE_NONE,0,w,h};
+     }
+@@ -180,7 +186,8 @@ struct Plane {
+         mainThread("IDirect3DResource9::Unlock");
+         if(!locked) return D3DERR_INVALIDCALL;
+         locked=false;
+-        return (flags&D3DLOCK_READONLY) || write() ? D3D_OK : D3DERR_DEVICELOST;
++        if(flags&D3DLOCK_READONLY) { release(); return D3D_OK; }
++        return write() ? D3D_OK : D3DERR_DEVICELOST;
+     }
+ };
+ 
+diff --git a/Code/BF2/Platform/Gfx/Metal/ShaderPrebuild.inc b/Code/BF2/Platform/Gfx/Metal/ShaderPrebuild.inc
+index 00a9a5e7..d94af666 100644
+--- a/Code/BF2/Platform/Gfx/Metal/ShaderPrebuild.inc
++++ b/Code/BF2/Platform/Gfx/Metal/ShaderPrebuild.inc
+@@ -126,7 +126,11 @@ static std::string mslHash(const std::string& msl)
+ 
+ static bool depthHasStencil(MTLPixelFormat f)
+ {
++#if TARGET_OS_IPHONE
++    return f == MTLPixelFormatDepth32Float_Stencil8;
++#else
+     return f == MTLPixelFormatDepth24Unorm_Stencil8 || f == MTLPixelFormatDepth32Float_Stencil8;
++#endif
+ }
+ 
+ // MSL -> library. Runs on the render thread or a worker, without the mutex.
+diff --git a/Code/BF2/Platform/macOS/ClientPaths.cpp b/Code/BF2/Platform/macOS/ClientPaths.cpp
+index 62347234..f87e5f26 100644
+--- a/Code/BF2/Platform/macOS/ClientPaths.cpp
++++ b/Code/BF2/Platform/macOS/ClientPaths.cpp
+@@ -41,13 +41,19 @@ std::string makeClientDataDirectory()
+ #else
+     const std::string path = std::string(home) + "/Library/Application Support/OpenBF2";
+ #endif
+-    for (std::size_t at = 1; at <= path.size(); ++at) {
++    const std::size_t startAt = std::strlen(home);
++    for (std::size_t at = startAt > 0 ? startAt : 1; at <= path.size(); ++at) {
+         if (at != path.size() && path[at] != '/')
+             continue;
+         const std::string part = path.substr(0, at);
++        struct stat info;
++        if (stat(part.c_str(), &info) == 0) {
++            if (!S_ISDIR(info.st_mode))
++                pathFailure("require directory", part, ENOTDIR);
++            continue;
++        }
+         if (mkdir(part.c_str(), 0700) != 0 && errno != EEXIST)
+             pathFailure("mkdir", part, errno);
+-        struct stat info;
+         if (stat(part.c_str(), &info) != 0)
+             pathFailure("stat", part, errno);
+         if (!S_ISDIR(info.st_mode))
+diff --git a/Code/BF2/Platform/macOS/MacSystem.cpp b/Code/BF2/Platform/macOS/MacSystem.cpp
+index 0792bd68..c70eb3ff 100644
+--- a/Code/BF2/Platform/macOS/MacSystem.cpp
++++ b/Code/BF2/Platform/macOS/MacSystem.cpp
+@@ -4,9 +4,11 @@
+ #if (defined(__APPLE__) || defined(BF2_LINUX_CLIENT)) && !(defined(DEDICATED) && DEDICATED)
+ 
+ #if defined(__APPLE__)
++#include <TargetConditionals.h>
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <crt_externs.h>     // _NSGetEnviron
+ #include <mach-o/dyld.h>     // _NSGetExecutablePath
++#include <cstdio>
+ #else
+ #include <SDL3/SDL.h>
+ #include <unistd.h>
+@@ -16,11 +18,17 @@
+ #include <iconv.h>
+ extern char** environ;
+ #endif
++#if !defined(__APPLE__) || !TARGET_OS_IPHONE
+ #include <spawn.h>
++#endif
+ #include <sys/types.h>
+ #include <cstdint>
+ #include <vector>
+ 
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++extern "C" __attribute__((weak)) void bf2IosShowAlert(const char*, const char*) {}
++#endif
++
+ namespace dice {
+ namespace hfe {
+ namespace macos {
+@@ -65,6 +73,11 @@ std::vector<std::string> splitCommandLine(const std::string& commandLine)
+ 
+ bool relaunchExecutable(const std::string& commandLine)
+ {
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++    std::fprintf(stderr, "[ios] relaunchExecutable ignored on iOS: %s\n", commandLine.c_str());
++    std::fflush(stderr);
++    return false;
++#else
+ #if defined(__APPLE__)
+     std::uint32_t size = 0;
+     _NSGetExecutablePath(0, &size);
+@@ -97,6 +110,7 @@ bool relaunchExecutable(const std::string& commandLine)
+         return false;
+     s_relaunchedProcessId = child;
+     return true;
++#endif
+ }
+ 
+ int relaunchedProcessId()
+@@ -106,7 +120,11 @@ int relaunchedProcessId()
+ 
+ void showMessageBox(const char* text, const char* caption)
+ {
+-#if defined(__APPLE__)
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++    std::fprintf(stderr, "[ios dialog] %s: %s\n", caption ? caption : "", text ? text : "");
++    std::fflush(stderr);
++    bf2IosShowAlert(caption ? caption : "", text ? text : "");
++#elif defined(__APPLE__)
+     CFStringRef title = CFStringCreateWithCString(kCFAllocatorDefault, caption ? caption : "",
+                                                   kCFStringEncodingWindowsLatin1);
+     CFStringRef message = CFStringCreateWithCString(kCFAllocatorDefault, text ? text : "",
+diff --git a/Code/BF2/RendDX9/ShaderManager.cpp b/Code/BF2/RendDX9/ShaderManager.cpp
+index e4626da1..840444ee 100644
+--- a/Code/BF2/RendDX9/ShaderManager.cpp
++++ b/Code/BF2/RendDX9/ShaderManager.cpp
+@@ -582,7 +582,7 @@ inline ShaderManager* smFromListener(void* listener)
+ void forEachSubEffect(DiceEffect* object, EffectDeviceNotifyFn notify)
+ {
+     for (const auto& node : object->effects)
+-        (node.second.first->*notify)();
++        if (node.second.first) (node.second.first->*notify)();
+ }
+ 
+ void forEachShaderManagerEffect(ShaderManager* sm, EffectDeviceNotifyFn notify)
+@@ -592,7 +592,7 @@ void forEachShaderManagerEffect(ShaderManager* sm, EffectDeviceNotifyFn notify)
+     {
+         ID3DXEffect* const d3dx = static_cast<ID3DXEffect*>(
+             effectD3dxHandle(node->second));                                    // wrapper+0x08
+-        (d3dx->*notify)();
++        if (d3dx) (d3dx->*notify)();
+     }
+     for (std::map<std::string, DiceEffect*>::iterator node = sm->map48.begin();
+          node != sm->map48.end(); ++node)
+diff --git a/Code/BF2/RendDX9/VideoOptions.cpp b/Code/BF2/RendDX9/VideoOptions.cpp
+index 9e7a3155..c64170b5 100644
+--- a/Code/BF2/RendDX9/VideoOptions.cpp
++++ b/Code/BF2/RendDX9/VideoOptions.cpp
+@@ -1961,6 +1961,10 @@ void videoOptionsInitialize(void* base)
+     vo->windowSizeX    = readIntSetting("GSWindowSizeX",   0);
+     vo->windowSizeY    = readIntSetting("GSWindowSizeY",   0);
+     vo->skipMipLevels  = readIntSetting("GSSkipMipLevels", -1);
++    // [CHOSEN, not recovered] iOS port: the launcher's texture detail (BF2_SKIP_MIP_LEVELS, 0 full
++    // size .. 2 quarter) overrides skipped mip levels to balance quality and VRAM on mobile GPUs.
++    if (const char* skip = std::getenv("BF2_SKIP_MIP_LEVELS"))
++        if (skip[0] >= '0' && skip[0] <= '3' && !skip[1]) vo->skipMipLevels = skip[0] - '0';
+     vo->refreshHz      = readIntSetting("GSRefresh",       0);
+ 
+     // The five rows, written in the body's own interleaved order but laid out here by row because
+diff --git a/Code/BF2/Sound/SoundEngine/Win32System.cpp b/Code/BF2/Sound/SoundEngine/Win32System.cpp
+index e544dca9..a29daed8 100644
+--- a/Code/BF2/Sound/SoundEngine/Win32System.cpp
++++ b/Code/BF2/Sound/SoundEngine/Win32System.cpp
+@@ -131,9 +131,14 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
+ #include "BfOpenAL.h"
+ #endif
+ #if defined(__APPLE__)
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++#include "BfOpenAL.h"
++#else
+ #include <CoreAudio/CoreAudio.h>
+ #include <CoreFoundation/CoreFoundation.h>
+ #endif
++#endif
+ 
+ namespace dice {
+ namespace hfe {
+@@ -148,7 +153,11 @@ namespace {
+ // for every device name the provider rows pass, so both names load it.
+ const char* mapLibraryName(const char* fileName)
+ {
+-#if defined(__APPLE__)
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++    // [CHOSEN, not recovered] iOS port: bundled OpenAL Soft framework (CoreAudio/AudioUnit backend).
++    if (fileName && (::strcasecmp(fileName, "OpenAL32.dll") == 0 || ::strcasecmp(fileName, "BF2OpenAL.dll") == 0))
++        return "@rpath/OpenALSoft.framework/OpenALSoft";
++#elif defined(__APPLE__)
+     if (fileName && (::strcasecmp(fileName, "OpenAL32.dll") == 0 || ::strcasecmp(fileName, "BF2OpenAL.dll") == 0))
+         return "/System/Library/Frameworks/OpenAL.framework/OpenAL";
+ #elif defined(__linux__) && defined(BF2_LINUX_CLIENT)
+@@ -235,7 +244,7 @@ void* threadArgument(const Thread* t)   { return t->argument; }
+ // the Win32 enumeration logs them; a failed query logs the same warning and returns false.
+ bool hasSoundDevice()
+ {
+-#if defined(__APPLE__)
++#if defined(__APPLE__) && !TARGET_OS_IPHONE
+     AudioObjectPropertyAddress address = { kAudioHardwarePropertyDefaultOutputDevice,
+                                            kAudioObjectPropertyScopeGlobal,
+                                            kAudioObjectPropertyElementMain };
+@@ -265,7 +274,7 @@ bool hasSoundDevice()
+     g_soundTrace->info(sndFormat("Found sound device %s (%s)", description, "CoreAudio"),
+                        "C:\\dice\\Projects\\BF2Branches\\Patch_1_50\\Code\\BF2\\Sound\\SoundEngine\\Win32System.cpp", 141);
+     return true;
+-#elif defined(__linux__) && defined(BF2_LINUX_CLIENT)
++#elif (defined(__linux__) && defined(BF2_LINUX_CLIENT)) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+     // [CHOSEN, not recovered] Probe the real output rather than infer device availability
+     // from the presence of a library. This does not retain a device or change provider state.
+     void* module = loadLibrary("OpenAL32.dll");

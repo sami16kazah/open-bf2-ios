@@ -1,0 +1,45 @@
+# CMake toolchain for cross-compiling OpenBF2 & dependencies to iPhone 16 Pro (arm64, iOS 18.0).
+set(CMAKE_SYSTEM_NAME iOS)
+set(CMAKE_SYSTEM_PROCESSOR arm64)
+
+if(NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET OR "${CMAKE_OSX_DEPLOYMENT_TARGET}" STREQUAL "")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "18.0" CACHE STRING "Minimum iOS deployment target")
+endif()
+
+set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Target iOS architecture" FORCE)
+set(CMAKE_OSX_SYSROOT "iphoneos" CACHE STRING "Target iOS SDK" FORCE)
+
+execute_process(
+    COMMAND xcrun --sdk iphoneos --show-sdk-path
+    OUTPUT_VARIABLE _IOS_SDK_PATH
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    RESULT_VARIABLE _IOS_SDK_RC
+)
+if(_IOS_SDK_RC EQUAL 0 AND EXISTS "${_IOS_SDK_PATH}")
+    set(CMAKE_OSX_SYSROOT "${_IOS_SDK_PATH}" CACHE STRING "Target iOS SDK path" FORCE)
+endif()
+
+execute_process(
+    COMMAND xcrun --sdk iphoneos --find clang
+    OUTPUT_VARIABLE _IOS_CC
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+)
+execute_process(
+    COMMAND xcrun --sdk iphoneos --find clang++
+    OUTPUT_VARIABLE _IOS_CXX
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+)
+if(EXISTS "${_IOS_CC}")
+    set(CMAKE_C_COMPILER "${_IOS_CC}" CACHE FILEPATH "iOS C compiler" FORCE)
+endif()
+if(EXISTS "${_IOS_CXX}")
+    set(CMAKE_CXX_COMPILER "${_IOS_CXX}" CACHE FILEPATH "iOS C++ compiler" FORCE)
+endif()
+
+# Prevent CMake try_compile from trying to sign iOS test bundles.
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+set(CMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO")
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
