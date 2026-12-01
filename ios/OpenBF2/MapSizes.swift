@@ -196,7 +196,6 @@ enum MapSizes {
         let templates = controlPointIds(in: text)
 
         var names: [String] = []
-        var layers: [String] = []
         var ids: [Int] = []
         var positions: [(Double, Double, Double)] = []
 
@@ -213,15 +212,8 @@ enum MapSizes {
                   let z = Double(substring(body, pm.range(at: 3))) else {
                 continue
             }
-            let layer: String
-            if let lm = firstRegexMatch(layerRegex, in: body) {
-                layer = substring(body, lm.range(at: 1))
-            } else {
-                layer = "1"
-            }
             names.append(objName)
             ids.append(id)
-            layers.append(layer)
             positions.append((x, y, z))
         }
 

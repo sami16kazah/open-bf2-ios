@@ -245,7 +245,7 @@ index a74642ee..d9268afc 100644
      # rejects missing dependencies at configure time. No developer oracle is invoked here.
      if(TARGET bf2_renddx9_static)
 diff --git a/Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp b/Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp
-index 99f829c2..bd065f1e 100644
+index 99f829c2..e0b3e649 100644
 --- a/Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp
 +++ b/Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp
 @@ -306,6 +306,9 @@ bool BotNavigation::initPathfinding(const Vec3& to, float arriveDistance, float
@@ -262,7 +262,7 @@ index 99f829c2..bd065f1e 100644
          && m_mapIndex == mobile->getVehicleNumber()
          && m_equipmentType == info->getUnit()->getEquipmentType())
      {
-+        if (!m_quadTree && m_int56 == 2 && !m_navigationPoints.empty())
++        if (!m_quadTree && !m_flag192 && m_int56 == 2 && !m_navigationPoints.empty())
 +            return true;
          if (static_cast<unsigned int>(m_int56) < 2)
              return true;
@@ -412,7 +412,20 @@ index 99f829c2..bd065f1e 100644
      }
      m_flag193 = false;
      m_flag192 = true;
-@@ -460,7 +506,7 @@ bool BotNavigation::updatePath(Vec2& point, bool& arrived, bool& direct, float d
+@@ -415,6 +461,12 @@ bool BotNavigation::initPathfinding(unsigned int island, unsigned int goalPolygo
+ // point follows the bot's last valid position on the path island.
+ void BotNavigation::updateLastPoint(Information* info)
+ {
++    if (!m_quadTree)
++    {
++        if (!m_navigationPoints.empty())
++            m_navigationPoints.back().m_position = info->getPosition();
++        return;
++    }
+     const ClusterNodePath* const cluster = m_clusterPath;
+     if (cluster->m_nodes.size() <= static_cast<unsigned int>(cluster->m_i0) && !m_useClusterSearch
+         && !m_polygonSearchPending && static_cast<int>(m_navigationPoints.size()) > 0)
+@@ -460,7 +512,7 @@ bool BotNavigation::updatePath(Vec2& point, bool& arrived, bool& direct, float d
  
      // a soldier firing at an enemy does not walk onto material 4 polygons
      Information* const target = informationManager->getInformation(m_bot->getFiringTarget());
@@ -421,7 +434,7 @@ index 99f829c2..bd065f1e 100644
      {
          if (target->getSide() != m_bot->getSide())
          {
-@@ -468,7 +514,8 @@ bool BotNavigation::updatePath(Vec2& point, bool& arrived, bool& direct, float d
+@@ -468,7 +520,8 @@ bool BotNavigation::updatePath(Vec2& point, bool& arrived, bool& direct, float d
                  ? static_cast<unsigned int>(m_goalPolygon)
                  : static_cast<unsigned int>(m_navigationPoints[m_currentPoint].m_polygon);
              unsigned char material;
@@ -431,7 +444,7 @@ index 99f829c2..bd065f1e 100644
                  && material == 4)
              {
                  direct = true;
-@@ -503,7 +550,7 @@ bool BotNavigation::updatePath(Vec2& point, bool& arrived, bool& direct, float d
+@@ -503,7 +556,7 @@ bool BotNavigation::updatePath(Vec2& point, bool& arrived, bool& direct, float d
  
      ClusterNodePath* const cluster = m_clusterPath;
      bool trim = true;
@@ -440,7 +453,7 @@ index 99f829c2..bd065f1e 100644
      {
          const Polygon* const polygon = m_quadTree->getPolygon(static_cast<unsigned int>(m_navigationPoints[m_currentPoint].m_polygon));
          if (static_cast<unsigned int>(polygon->cluster) != static_cast<unsigned int>(cluster->m_i0))
-@@ -516,7 +563,7 @@ bool BotNavigation::updatePath(Vec2& point, bool& arrived, bool& direct, float d
+@@ -516,7 +569,7 @@ bool BotNavigation::updatePath(Vec2& point, bool& arrived, bool& direct, float d
                  trim = false;
          }
      }
@@ -449,7 +462,7 @@ index 99f829c2..bd065f1e 100644
      {
          // keep at most ten points ahead and search the rest again
          m_polygonSearchPending = true;
-@@ -526,7 +573,7 @@ bool BotNavigation::updatePath(Vec2& point, bool& arrived, bool& direct, float d
+@@ -526,7 +579,7 @@ bool BotNavigation::updatePath(Vec2& point, bool& arrived, bool& direct, float d
          m_navigationPoints.resize(keep, NavigationPoint());
      }
  
@@ -458,7 +471,7 @@ index 99f829c2..bd065f1e 100644
      {
          if (m_int56 != 2 && (!m_polygonSearchPending || static_cast<unsigned int>(m_int56) > 1))
              return false;
-@@ -680,7 +727,8 @@ bool BotNavigation::checkArrivedAtPoint(float)
+@@ -680,7 +733,8 @@ bool BotNavigation::checkArrivedAtPoint(float)
      if (m_navigationPoints.empty())
          return false;
      const NavigationPoint& p = m_navigationPoints[m_currentPoint];
@@ -468,7 +481,7 @@ index 99f829c2..bd065f1e 100644
          return false;
      float distance = soldierMinDist;
      if (!m_updateSpaceLeftAndRight)
-@@ -1109,7 +1157,7 @@ void BotNavigation::updateNavPoints()
+@@ -1109,7 +1163,7 @@ void BotNavigation::updateNavPoints()
      static float minClearanceVehicle;
  
      Information* const info = informationManager->getInformation(m_bot->getCurrentEquipment());
@@ -477,7 +490,7 @@ index 99f829c2..bd065f1e 100644
          return;
      if (info->getMobile()->getLastValidPosition().polygon == 0xFFFFFFFFu)
          return;
-@@ -1196,8 +1244,12 @@ void BotNavigation::updateClosestDistance()
+@@ -1196,8 +1250,12 @@ void BotNavigation::updateClosestDistance()
  // ELF 0x1927A0 (130 bytes): a point on a missing or non-walkable (material 0) polygon.
  bool BotNavigation::hasIllegalPath()
  {
@@ -490,7 +503,7 @@ index 99f829c2..bd065f1e 100644
          const Polygon* const polygon = m_quadTree->getPolygon(static_cast<unsigned int>(m_navigationPoints[i].m_polygon));
          if (!polygon || polygon->m_material == 0)
              return true;
-@@ -1288,7 +1340,7 @@ bool BotNavigation::checkProgress()
+@@ -1288,7 +1346,7 @@ bool BotNavigation::checkProgress()
  void BotNavigation::updateSpaceLeftAndRight()
  {
      Information* const info = informationManager->getInformation(m_bot->getCurrentEquipment());
@@ -526,6 +539,146 @@ index 7e24568d..06ff8c14 100644
          return false;
      return IAIPathfinding::instance->isValidPosition(
          mobile->getVehicleNumber(), soldier->getUnit()->getEquipmentType(), position, last.island, true);
+diff --git a/Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPAMoveToObjectFinding.cpp b/Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPAMoveToObjectFinding.cpp
+index 50859d44..6a4188fb 100644
+--- a/Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPAMoveToObjectFinding.cpp
++++ b/Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPAMoveToObjectFinding.cpp
+@@ -136,16 +136,11 @@ int BAPAMoveToObjectFinding::update(Vec2& point, bool& reached, bool& done, floa
+         return 0;
+     }
+     const IPIMobile::ValidPos& goal = primary->getMobile()->getLastValidPosition(mobile->getVehicleNumber());
+-    if (own.polygon == 0xFFFFFFFFu) {
+-        bot->getBotNavigation()->setIsStuck(true);
+-        m_pathValid2 = false;
+-        return 0;
+-    }
+-    if (goal.polygon == 0xFFFFFFFFu) {
+-        m_pathValid2 = false;
+-        return 0;
+-    }
+-    Vec3 dir = bapinline::sub(goal.position, own.position);
++    // [CHOSEN, not recovered] 32/64-player off-navmesh fallback: allow approaching objects
++    // (vehicles, enemies, teammates) even when bot or target lies outside the 16-player .qtr mesh.
++    const Vec3 ownPos = (own.polygon != 0xFFFFFFFFu) ? own.position : self->getPosition();
++    const Vec3 goalPos = (goal.polygon != 0xFFFFFFFFu) ? goal.position : primary->getPosition();
++    Vec3 dir = bapinline::sub(goalPos, ownPos);
+     float dist = std::sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+     if (0.0001f < dist) {
+         const float inv = 1.0f / dist;
+@@ -165,7 +160,7 @@ int BAPAMoveToObjectFinding::update(Vec2& point, bool& reached, bool& done, floa
+     int replan = 0;
+     bool checkNavigation = true;
+     if (indirect) {
+-        if (!sameVec3(m_coordinate, goal.position) && !m_flag107 && !(m_movingAway && !pathDone)) {
++        if (!sameVec3(m_coordinate, goalPos) && !m_flag107 && !(m_movingAway && !pathDone)) {
+             m_flag107 = true;
+             replan = 1;
+             checkNavigation = false;
+@@ -179,13 +174,13 @@ int BAPAMoveToObjectFinding::update(Vec2& point, bool& reached, bool& done, floa
+         } else if (replanDue) {
+             if (m_movingAway || !(m_minDistance > dist)) {     // 0x1DCCAB ja
+                 if (m_movingAway) {
+-                    const Vec3 d = bapinline::sub(goal.position, m_coordinate);
++                    const Vec3 d = bapinline::sub(goalPos, m_coordinate);
+                     if (d.x * d.x + d.y * d.y + d.z * d.z < m_minDistance * m_minDistance && pathDone) {
+                         replan = 1;
+                         searchCheck = false;
+                     }
+                 }
+-                if (searchCheck && pathDone && !within && !sameVec3(m_coordinate, goal.position)) {
++                if (searchCheck && pathDone && !within && !sameVec3(m_coordinate, goalPos)) {
+                     replan = 1;
+                     searchCheck = false;
+                 }
+@@ -208,10 +203,10 @@ int BAPAMoveToObjectFinding::update(Vec2& point, bool& reached, bool& done, floa
+         }
+     }
+     if (replan == 1) {
+-        initObjectFinding(dist, dir, own.position, goal.island, goal.polygon, goal.position, false);
++        initObjectFinding(dist, dir, ownPos, goal.island, goal.polygon, goalPos, false);
+     } else if (replan == 2) {
+         const Vec3 zero = bapinline::vec3(0.0f, 0.0f, 0.0f);
+-        initObjectFinding(0.0f, zero, zero, goal.island, goal.polygon, goal.position, true);
++        initObjectFinding(0.0f, zero, zero, goal.island, goal.polygon, goalPos, true);
+     }
+ 
+     m_pathStarted = true;
+@@ -445,37 +440,46 @@ void BAPAMoveToObjectFinding::initObjectFinding(float distance, const Vec3&, con
+         m_movingAway = true;
+         setIsSprinting(m_bot, true, self->getPosition(), 0xFFFFFFFFu);
+         BotNavigation* navigation = m_bot->getBotNavigation();
+-        float bestDistSqr = 0.0f;
+-        unsigned int bestPolygon = 0xFFFFFFFFu;
+-        Vec3 end = bapinline::vec3(0.0f, 0.0f, 0.0f);
+-        Vec3 best = bapinline::vec3(0.0f, 0.0f, 0.0f);
+-        unsigned int endPolygon;
+-        bool clear;
+-        int i = 0;
+-        do {
+-            const Vec3 candidate = bapinline::add(offsets[i], goal);
+-            clear = IAIPathfinding::instance->trace(navigation, false, candidate, end, endPolygon, equipmentType, -1,
+-                                                    0.0f, 0, 0);
+-            if (!clear) {
+-                const Vec3 back = bapinline::sub(goal, end);
+-                const float distSqr = back.x * back.x + back.y * back.y + back.z * back.z;
+-                if (bestDistSqr < distSqr) {
+-                    best = bapinline::vec3(goal.x + (end.x - goal.x) * 0.98f, goal.y + (end.y - goal.y) * 0.98f,
+-                                           goal.z + (end.z - goal.z) * 0.98f);
+-                    bestPolygon = endPolygon;
+-                    bestDistSqr = distSqr;
++        IPIMobile* const selfMobile = self->getMobile();
++        const bool offMesh = (quadTree == 0xFFFFFFFFu || polygon == 0xFFFFFFFFu || !selfMobile
++                              || selfMobile->getLastValidPosition(selfMobile->getVehicleNumber()).polygon == 0xFFFFFFFFu);
++        if (offMesh) {
++            m_coordinate = bapinline::add(offsets[0], goal);
++            quadTree = 0xFFFFFFFFu;
++            polygon = 0xFFFFFFFFu;
++        } else {
++            float bestDistSqr = 0.0f;
++            unsigned int bestPolygon = 0xFFFFFFFFu;
++            Vec3 end = bapinline::vec3(0.0f, 0.0f, 0.0f);
++            Vec3 best = bapinline::vec3(0.0f, 0.0f, 0.0f);
++            unsigned int endPolygon;
++            bool clear;
++            int i = 0;
++            do {
++                const Vec3 candidate = bapinline::add(offsets[i], goal);
++                clear = IAIPathfinding::instance->trace(navigation, false, candidate, end, endPolygon, equipmentType, -1,
++                                                        0.0f, 0, 0);
++                if (!clear) {
++                    const Vec3 back = bapinline::sub(goal, end);
++                    const float distSqr = back.x * back.x + back.y * back.y + back.z * back.z;
++                    if (bestDistSqr < distSqr) {
++                        best = bapinline::vec3(goal.x + (end.x - goal.x) * 0.98f, goal.y + (end.y - goal.y) * 0.98f,
++                                               goal.z + (end.z - goal.z) * 0.98f);
++                        bestPolygon = endPolygon;
++                        bestDistSqr = distSqr;
++                    }
+                 }
++                ++i;
++            } while (!clear && i < 3);
++            quadTree = navigation->getLastValidIsland();
++            if (!clear) {
++                m_coordinate = best;
++                polygon = bestPolygon;
++            } else {
++                m_coordinate = bapinline::vec3(goal.x + (end.x - goal.x) * 0.98f, goal.y + (end.y - goal.y) * 0.98f,
++                                               goal.z + (end.z - goal.z) * 0.98f);
++                polygon = endPolygon;
+             }
+-            ++i;
+-        } while (!clear && i < 3);
+-        quadTree = navigation->getLastValidIsland();
+-        if (!clear) {
+-            m_coordinate = best;
+-            polygon = bestPolygon;
+-        } else {
+-            m_coordinate = bapinline::vec3(goal.x + (end.x - goal.x) * 0.98f, goal.y + (end.y - goal.y) * 0.98f,
+-                                           goal.z + (end.z - goal.z) * 0.98f);
+-            polygon = endPolygon;
+         }
+     }
+ 
 diff --git a/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp b/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp
 index 31dc5cbf..2a45ff2f 100644
 --- a/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp

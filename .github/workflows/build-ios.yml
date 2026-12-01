@@ -13,7 +13,7 @@ permissions:
 jobs:
   build-ios:
     name: iOS arm64 (Metal 3, iOS 18.0)
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 90
 
     steps:
@@ -40,7 +40,7 @@ jobs:
           path: |
             out/ios-deps
             out/third_party
-          key: ios-deps-v1-${{ hashFiles('tools/build_ios_deps.sh', 'tools/ios.toolchain.cmake', 'engine/tools/macos/vkd3d-patches/*.patch') }}
+          key: ios-deps-${{ runner.arch }}-v1-${{ hashFiles('tools/build_ios_deps.sh', 'tools/ios.toolchain.cmake', 'engine/tools/macos/vkd3d-patches/*.patch') }}
 
       - name: Build iOS dependencies (vkd3d-shader, MojoShader, OpenAL Soft)
         run: bash tools/build_ios_deps.sh
