@@ -1,12 +1,15 @@
 import Compression
 import Foundation
 
-/// Bots on every map size (16 / 32 / 64 players). Faithful Swift port of MapSizes.java (v7).
+/// Bots on every map size (16 / 32 / 64 players). Swift port of the Android app's MapSizes.java (v9).
+/// v9: the shipped navigation data (AIPathFinding) covers only the 16-player area, so bots could not move on
+/// the 32/64 conquest layouts. 32/64-player bot layers now copy the level's 16-player bot layout (DICE's
+/// areas) and more bots play the area they can move in; generated areas remain only as the last resort.
 /// Copies conquest layouts to gpm_coop / sp2 / sp3, generates AI StrategicAreas.ai named by each
 /// control point's own ObjectTemplate.controlPointId, appends them to server.zip in place, and
 /// updates Info/*.desc + menu map PNGs. Zero third-party dependencies (uses Compression + libz).
 enum MapSizes {
-    private static let doneMarker = ".mapsizes-v8"
+    private static let doneMarker = ".mapsizes-v9"
     static let generatedTag = "generated from the control points (OpenBF2 iOS port)"
     private static let sizes = ["16", "32", "64"]
 
@@ -97,31 +100,41 @@ enum MapSizes {
                 let oldObjectData = try oldObjectsName.map { try archive.readEntry(named: $0) }
                 let oldAreaData = try oldAreasName.map { try archive.readEntry(named: $0) }
 
+                // a layout without control points is an empty placeholder (Dragon Valley, Highway Tampa)
                 let stub = oldObjectData.map { !hasControlPoints($0) } ?? false
-                let keepObjects = oldObjectData != nil && !stub
-                let keepAreas = oldAreaData != nil && !stub && !isGenerated(oldAreaData!)
-                if keepObjects && keepAreas {
-                    listed = true
-                    continue
-                }
-
-                let layout = keepObjects ? oldObjectData! : objects
-                let areas: Data?
-                if keepAreas {
-                    areas = oldAreaData
-                } else if !keepObjects && retailAreas {
-                    areas = cqAreaData
+                // an earlier version copied the conquest layout here, and generated its areas
+                let ourObjects = oldObjectData == objects
+                let ourAreas = oldAreaData.map { isGenerated($0) } ?? false
+                let newObjects: Data
+                let newAreas: Data?
+                if let old = oldObjectData, !stub, !ourObjects {
+                    // a layout the level ships (or this version's own copy): kept, with its areas
+                    if oldAreaData != nil && !ourAreas {
+                        listed = true
+                        continue
+                    }
+                    newObjects = old
+                    newAreas = strategicAreas(from: old)
+                } else if retailAreas {
+                    newObjects = objects          // DICE made bot areas for this conquest size
+                    newAreas = cqAreaData
+                } else if let bots = try botLayout16(archive, names, mode: mode, size: size) {
+                    // the shipped navigation data covers only the 16-player area: 32/64-player bot games
+                    // play the 16-player bot layout with more bots
+                    newObjects = bots.objects
+                    newAreas = bots.areas
                 } else {
-                    areas = strategicAreas(from: layout)
+                    newObjects = objects          // no bot layout to use: generated areas
+                    newAreas = strategicAreas(from: objects)
                 }
-                guard let resolvedAreas = areas else { continue }
+                guard let resolvedAreas = newAreas else { continue }
 
-                let sameAreas = (oldAreaData == resolvedAreas)
-                if !keepObjects {
-                    add.append((objectsName, objects))
+                // what this version would write already there stays (a second pass is a no-op)
+                if oldObjectData != newObjects {
+                    add.append((objectsName, newObjects))
                     if let old = oldObjectsName { drop.insert(old.lowercased()) }
                 }
-                if !keepAreas && !sameAreas {
+                if oldAreaData != resolvedAreas {
                     add.append((areasName, resolvedAreas))
                     if let old = oldAreasName { drop.insert(old.lowercased()) }
                 }
@@ -142,6 +155,49 @@ enum MapSizes {
         if !listedSizes.isEmpty {
             try updateDesc(in: levelURL, sizes: listedSizes)
         }
+    }
+
+    private static let areaIdRegex = try! NSRegularExpression(pattern: #"createFromControlPoint\s+\S+\s+(-?\d+)"#, options: [.caseInsensitive])
+
+    /// The level's 16-player bot layout to play at 32/64 players: singleplayer sp1/16 or co-op gpm_coop/16
+    /// (co-op first for co-op) when its hand-made areas all name its control points; else conquest's 16-player
+    /// layout with its own areas when they hold, otherwise generated ones. Never the layer being written.
+    private static func botLayout16(_ archive: MiniZipArchive, _ names: [String: String], mode: String, size: String) throws -> (objects: Data, areas: Data)? {
+        let order = mode == "gpm_coop" ? ["gpm_coop", "sp1"] : ["sp1", "gpm_coop"]
+        for from in order {
+            if from == mode && size == "16" { continue }
+            guard let o = names["gamemodes/\(from)/16/gameplayobjects.con"],
+                  let a = names["gamemodes/\(from)/16/ai/strategicareas.ai"] else { continue }
+            let objects = try archive.readEntry(named: o)
+            let areas = try archive.readEntry(named: a)
+            if !isGenerated(areas) && hasControlPoints(objects) && resolves(objects, areas) {
+                return (objects, areas)
+            }
+        }
+        guard size != "16", let o = names["gamemodes/gpm_cq/16/gameplayobjects.con"] else { return nil }
+        let objects = try archive.readEntry(named: o)
+        var areas = try names["gamemodes/gpm_cq/16/ai/strategicareas.ai"].map { try archive.readEntry(named: $0) }
+        if let current = areas, !isGenerated(current), resolves(objects, current) {
+            // the conquest layout's own areas hold
+        } else {
+            areas = strategicAreas(from: objects)
+        }
+        guard let found = areas else { return nil }
+        return (objects, found)
+    }
+
+    /// Every control-point area names a control point the layout defines, and there is at least one area.
+    private static func resolves(_ objects: Data, _ areas: Data) -> Bool {
+        let objectsText = (String(data: objects, encoding: .isoLatin1) ?? "").replacingOccurrences(of: "\r", with: "")
+        let ids = Set(controlPointIds(in: objectsText).values)
+        let text = String(data: areas, encoding: .isoLatin1) ?? ""
+        let ns = text as NSString
+        var any = false
+        for m in areaIdRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            guard let id = Int(ns.substring(with: m.range(at: 1))), ids.contains(id) else { return false }
+            any = true
+        }
+        return any || text.lowercased().contains("aistrategicarea.create ")
     }
 
     private static func hasAreas(_ data: Data) -> Bool {

@@ -57,5 +57,5 @@ targets:
       - sdk: GameController.framework
       - sdk: CoreGraphics.framework
       - sdk: ImageIO.framework
-      - sdk: Compression.framework
+      - sdk: libcompression.tbd
       - sdk: libz.tbd
