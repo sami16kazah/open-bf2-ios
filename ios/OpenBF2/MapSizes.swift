@@ -5,11 +5,13 @@ import Foundation
 /// v9: the shipped navigation data (AIPathFinding) covers only the 16-player area, so bots could not move on
 /// the 32/64 conquest layouts. 32/64-player bot layers now copy the level's 16-player bot layout (DICE's
 /// areas) and more bots play the area they can move in; generated areas remain only as the last resort.
+/// v10: a 32/64 bot layer that came with the level or an addon (community 64-player co-op maps bring their own
+/// navigation data for the whole map) is never replaced, and singleplayer at that size copies it.
 /// Copies conquest layouts to gpm_coop / sp2 / sp3, generates AI StrategicAreas.ai named by each
 /// control point's own ObjectTemplate.controlPointId, appends them to server.zip in place, and
 /// updates Info/*.desc + menu map PNGs. Zero third-party dependencies (uses Compression + libz).
 enum MapSizes {
-    private static let doneMarker = ".mapsizes-v9"
+    private static let doneMarker = ".mapsizes-v10"
     static let generatedTag = "generated from the control points (OpenBF2 iOS port)"
     private static let sizes = ["16", "32", "64"]
 
@@ -102,14 +104,19 @@ enum MapSizes {
 
                 // a layout without control points is an empty placeholder (Dragon Valley, Highway Tampa)
                 let stub = oldObjectData.map { !hasControlPoints($0) } ?? false
-                // an earlier version copied the conquest layout here, and generated its areas
-                let ourObjects = oldObjectData == objects
-                let ourAreas = oldAreaData.map { isGenerated($0) } ?? false
+                // what an earlier version wrote here: generated areas, or at 32/64 a copy of a 16-player
+                // layout. Anything else came with the level or an addon (a community 32/64 layer brings its
+                // own navigation data) and is kept.
+                let generatedAreas = oldAreaData.map { isGenerated($0) } ?? false
+                var copied16 = false
+                if size != "16", let old = oldObjectData {
+                    copied16 = try copyOf16(archive, names, old)
+                }
+                let ours = generatedAreas || copied16
                 let newObjects: Data
                 let newAreas: Data?
-                if let old = oldObjectData, !stub, !ourObjects {
-                    // a layout the level ships (or this version's own copy): kept, with its areas
-                    if oldAreaData != nil && !ourAreas {
+                if let old = oldObjectData, !stub, !ours {
+                    if oldAreaData != nil {
                         listed = true
                         continue
                     }
@@ -118,14 +125,21 @@ enum MapSizes {
                 } else if retailAreas {
                     newObjects = objects          // DICE made bot areas for this conquest size
                     newAreas = cqAreaData
-                } else if let bots = try botLayout16(archive, names, mode: mode, size: size) {
-                    // the shipped navigation data covers only the 16-player area: 32/64-player bot games
-                    // play the 16-player bot layout with more bots
-                    newObjects = bots.objects
-                    newAreas = bots.areas
                 } else {
-                    newObjects = objects          // no bot layout to use: generated areas
-                    newAreas = strategicAreas(from: objects)
+                    // an addon's bot layer of this size in the other bot mode comes with navigation data for
+                    // it; otherwise the 16-player bot layout (the shipped navigation data covers only the
+                    // 16-player area), otherwise generated areas
+                    var bots = try shippedLayer(archive, names, mode: mode, size: size)
+                    if bots == nil {
+                        bots = try botLayout16(archive, names, mode: mode, size: size)
+                    }
+                    if let found = bots {
+                        newObjects = found.objects
+                        newAreas = found.areas
+                    } else {
+                        newObjects = objects
+                        newAreas = strategicAreas(from: objects)
+                    }
                 }
                 guard let resolvedAreas = newAreas else { continue }
 
@@ -158,6 +172,29 @@ enum MapSizes {
     }
 
     private static let areaIdRegex = try! NSRegularExpression(pattern: #"createFromControlPoint\s+\S+\s+(-?\d+)"#, options: [.caseInsensitive])
+
+    /// The objects are a copy of one of the level's 16-player layouts (what v9 wrote for 32/64).
+    private static func copyOf16(_ archive: MiniZipArchive, _ names: [String: String], _ objects: Data) throws -> Bool {
+        for from in ["sp1", "gpm_coop", "gpm_cq"] {
+            guard let o = names["gamemodes/\(from)/16/gameplayobjects.con"] else { continue }
+            if try archive.readEntry(named: o) == objects { return true }
+        }
+        return false
+    }
+
+    /// The other bot mode's layer of this size (sp2/sp3 for co-op, co-op for singleplayer) when the level or an
+    /// addon ships it with hand-made areas that hold; nil otherwise.
+    private static func shippedLayer(_ archive: MiniZipArchive, _ names: [String: String], mode: String, size: String) throws -> (objects: Data, areas: Data)? {
+        if size == "16" { return nil }
+        let other = mode == "gpm_coop" ? (size == "32" ? "sp2" : "sp3") : "gpm_coop"
+        guard let o = names["gamemodes/\(other)/\(size)/gameplayobjects.con"],
+              let a = names["gamemodes/\(other)/\(size)/ai/strategicareas.ai"] else { return nil }
+        let objects = try archive.readEntry(named: o)
+        let areas = try archive.readEntry(named: a)
+        if isGenerated(areas) || !hasControlPoints(objects) { return nil }
+        if try copyOf16(archive, names, objects) { return nil }
+        return resolves(objects, areas) ? (objects, areas) : nil
+    }
 
     /// The level's 16-player bot layout to play at 32/64 players: singleplayer sp1/16 or co-op gpm_coop/16
     /// (co-op first for co-op) when its hand-made areas all name its control points; else conquest's 16-player
