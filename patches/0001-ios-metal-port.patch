@@ -244,6 +244,288 @@ index a74642ee..d9268afc 100644
      # [CHOSEN, not recovered] Native effect compilation is mandatory; the effect subdirectory
      # rejects missing dependencies at configure time. No developer oracle is invoked here.
      if(TARGET bf2_renddx9_static)
+diff --git a/Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp b/Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp
+index 99f829c2..bd065f1e 100644
+--- a/Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp
++++ b/Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp
+@@ -306,6 +306,9 @@ bool BotNavigation::initPathfinding(const Vec3& to, float arriveDistance, float
+         unsigned int island;
+         if (IAIPathfinding::instance->getPolygon(to, vehicle, polygon, island, equipmentType))   // slot +0x44
+             return initPathfinding(island, polygon, to, arriveDistance, b);
++        // [CHOSEN, not recovered] 32/64-player off-navmesh fallback: retail BF2 only ships
++        // 16-player .qtr navmeshes, so outer 32/64 flags have no polygon. Steer directly to `to`.
++        return initPathfinding(0xFFFFFFFFu, 0xFFFFFFFFu, to, arriveDistance, b);
+     }
+     m_flag193 = false;
+     return false;
+@@ -341,6 +344,8 @@ bool BotNavigation::initPathfinding(unsigned int island, unsigned int goalPolygo
+         && m_mapIndex == mobile->getVehicleNumber()
+         && m_equipmentType == info->getUnit()->getEquipmentType())
+     {
++        if (!m_quadTree && m_int56 == 2 && !m_navigationPoints.empty())
++            return true;
+         if (static_cast<unsigned int>(m_int56) < 2)
+             return true;
+         if (!m_navigationPoints.empty() && m_navigationPoints[m_currentPoint].m_polygon == static_cast<int>(valid.polygon))
+@@ -354,57 +359,98 @@ bool BotNavigation::initPathfinding(unsigned int island, unsigned int goalPolygo
+         }
+     }
+ 
+-    if (island != 0xFFFFFFFFu && goalPolygon != 0xFFFFFFFFu)
++    const bool goalOnMesh = (island != 0xFFFFFFFFu && goalPolygon != 0xFFFFFFFFu);
++    bool botOnMesh = false;
++    if (valid.island != 0xFFFFFFFFu && valid.polygon != 0xFFFFFFFFu)
++    {
++        const Vec3& position = info->getPosition();                   // Information slot +0x30
++        const float dx = position.x - valid.position.x;
++        const float dy = position.y - valid.position.y;
++        const float dz = position.z - valid.position.z;
++        botOnMesh = (dx * dx + dy * dy + dz * dz <= 100.0f);
++    }
++
++    if (goalOnMesh && botOnMesh)
+     {
+         m_goalPolygon = static_cast<int>(goalPolygon);
+         m_goal = to;
+-        if (valid.island != 0xFFFFFFFFu && valid.polygon != 0xFFFFFFFFu)
++        if (island == valid.island)
+         {
+-            const Vec3& position = info->getPosition();                   // Information slot +0x30
+-            const float dx = position.x - valid.position.x;
+-            const float dy = position.y - valid.position.y;
+-            const float dz = position.z - valid.position.z;
+-            if (dx * dx + dy * dy + dz * dz <= 100.0f)
+-            {
+-                if (island == valid.island)
+-                {
+-                    m_polygonSearchPending = true;
+-                    m_useClusterSearch = true;
+-                    m_flag192 = false;
+-                    m_startIsland = static_cast<int>(valid.island);
+-                    m_island = static_cast<int>(valid.island);
+-                    m_startPolygon = static_cast<int>(valid.polygon);
+-                    m_startPosition = valid.position;
+-                    m_arriveDistance = arriveDistance;
+-                    m_float8 = b;
+-                    m_float8Squared = b * b;
+-                    m_mapIndex = mobile->getVehicleNumber();
+-                    const IPIMobile::ValidPos& vehicle = mobile->getLastValidPosition(m_mapIndex);
+-                    m_vehicleIsland = static_cast<int>(vehicle.island);
+-                    m_currentPolygon = static_cast<int>(vehicle.polygon);
+-                    m_infantryIsland = static_cast<int>(mobile->getLastValidInfantryPos().island);
+-                    m_infantryPolygon = static_cast<int>(mobile->getLastValidInfantryPos().polygon);
+-                    m_equipmentType = info->getUnit()->getEquipmentType();
+-                    m_flag195 = false;
+-                    m_skipTraceCount = 0;
+-                    reset();
+-                    m_flag193 = true;
+-                    m_radius = info->getPhysical()->getSmallestRadius();       // IPIPhysical slot +0x34
+-                    m_pathfinding->getMaterial(m_mapIndex, island, static_cast<unsigned int>(m_goalPolygon),
+-                                               m_goalMaterial);                // slot +0x5C
+-                    testDirectPath();
+-                    void* const quadTree = m_pathfinding->getQuadTree(m_mapIndex, static_cast<unsigned int>(m_startIsland));
+-                    m_flag316 = true;
+-                    m_quadTree = static_cast<QuadTree*>(quadTree);             // slot +0x64
+-                    return true;
+-                }
+-                Debug(DebugTypeError, "AI/AIDLL/AI/AIBot/BotNavigation.cpp", 0xC4, "")
+-                    << "Bot " << m_bot->getName() << " is ordered to go to an island that it is not on ("
+-                    << island << " != " << valid.island << ")";
+-                m_flag193 = false;
+-                return false;
+-            }
++            m_polygonSearchPending = true;
++            m_useClusterSearch = true;
++            m_flag192 = false;
++            m_startIsland = static_cast<int>(valid.island);
++            m_island = static_cast<int>(valid.island);
++            m_startPolygon = static_cast<int>(valid.polygon);
++            m_startPosition = valid.position;
++            m_arriveDistance = arriveDistance;
++            m_float8 = b;
++            m_float8Squared = b * b;
++            m_mapIndex = mobile->getVehicleNumber();
++            const IPIMobile::ValidPos& vehicle = mobile->getLastValidPosition(m_mapIndex);
++            m_vehicleIsland = static_cast<int>(vehicle.island);
++            m_currentPolygon = static_cast<int>(vehicle.polygon);
++            m_infantryIsland = static_cast<int>(mobile->getLastValidInfantryPos().island);
++            m_infantryPolygon = static_cast<int>(mobile->getLastValidInfantryPos().polygon);
++            m_equipmentType = info->getUnit()->getEquipmentType();
++            m_flag195 = false;
++            m_skipTraceCount = 0;
++            reset();
++            m_flag193 = true;
++            m_radius = info->getPhysical()->getSmallestRadius();       // IPIPhysical slot +0x34
++            m_pathfinding->getMaterial(m_mapIndex, island, static_cast<unsigned int>(m_goalPolygon),
++                                       m_goalMaterial);                // slot +0x5C
++            testDirectPath();
++            void* const quadTree = m_pathfinding->getQuadTree(m_mapIndex, static_cast<unsigned int>(m_startIsland));
++            m_flag316 = true;
++            m_quadTree = static_cast<QuadTree*>(quadTree);             // slot +0x64
++            return true;
+         }
++        Debug(DebugTypeError, "AI/AIDLL/AI/AIBot/BotNavigation.cpp", 0xC4, "")
++            << "Bot " << m_bot->getName() << " is ordered to go to an island that it is not on ("
++            << island << " != " << valid.island << ")";
++        m_flag193 = false;
++        return false;
++    }
++
++    // [CHOSEN, not recovered] Off-navmesh direct steering (32/64-player maps where either the
++    // bot or its target flag lies outside the baked 16-player .qtr mesh). Represented cleanly
++    // with m_quadTree == 0 and a single NavigationPoint at `to` (zero struct-layout change).
++    if (!goalOnMesh || !botOnMesh)
++    {
++        m_goal = to;
++        m_goalPolygon = -1;
++        m_goalMaterial = 0;
++        m_startIsland = -1;
++        m_island = -1;
++        m_startPolygon = -1;
++        m_startPosition = info->getPosition();
++        m_arriveDistance = arriveDistance;
++        m_float8 = b;
++        m_float8Squared = b * b;
++        m_mapIndex = mobile->getVehicleNumber();
++        m_equipmentType = info->getUnit()->getEquipmentType();
++        m_radius = info->getPhysical()->getSmallestRadius();
++        m_flag192 = false;
++        m_flag194 = false;
++        m_flag195 = false;
++        m_skipTraceCount = 0;
++        reset();
++        m_quadTree = 0;
++        m_flag193 = true;
++        m_flag316 = false;
++        m_polygonSearchPending = false;
++        m_useClusterSearch = false;
++        m_currentPoint = 0;
++        m_int56 = 2;
++        NavigationPoint directPoint;
++        directPoint.edgePoint1 = to;
++        directPoint.m_pointC = to;
++        directPoint.m_position = to;
++        directPoint.m_polygon = -1;
++        m_navigationPoints.push_back(directPoint);
++        updateClosestDistance();
++        return true;
+     }
+     m_flag193 = false;
+     m_flag192 = true;
+@@ -460,7 +506,7 @@ bool BotNavigation::updatePath(Vec2& point, bool& arrived, bool& direct, float d
+ 
+     // a soldier firing at an enemy does not walk onto material 4 polygons
+     Information* const target = informationManager->getInformation(m_bot->getFiringTarget());
+-    if (!m_navigationPoints.empty() && m_updateSpaceLeftAndRight && m_bot->isFiring() && target)
++    if (m_quadTree && !m_navigationPoints.empty() && m_updateSpaceLeftAndRight && m_bot->isFiring() && target)
+     {
+         if (target->getSide() != m_bot->getSide())
+         {
+@@ -468,7 +514,8 @@ bool BotNavigation::updatePath(Vec2& point, bool& arrived, bool& direct, float d
+                 ? static_cast<unsigned int>(m_goalPolygon)
+                 : static_cast<unsigned int>(m_navigationPoints[m_currentPoint].m_polygon);
+             unsigned char material;
+-            if (m_pathfinding->getMaterial(m_mapIndex, static_cast<unsigned int>(m_island), polygon, material)
++            if (polygon != 0xFFFFFFFFu && m_island >= 0
++                && m_pathfinding->getMaterial(m_mapIndex, static_cast<unsigned int>(m_island), polygon, material)
+                 && material == 4)
+             {
+                 direct = true;
+@@ -503,7 +550,7 @@ bool BotNavigation::updatePath(Vec2& point, bool& arrived, bool& direct, float d
+ 
+     ClusterNodePath* const cluster = m_clusterPath;
+     bool trim = true;
+-    if (m_pathLength >= 30.0f && m_currentPoint + 10 < m_navigationPoints.size())
++    if (m_quadTree && m_pathLength >= 30.0f && m_currentPoint + 10 < m_navigationPoints.size())
+     {
+         const Polygon* const polygon = m_quadTree->getPolygon(static_cast<unsigned int>(m_navigationPoints[m_currentPoint].m_polygon));
+         if (static_cast<unsigned int>(polygon->cluster) != static_cast<unsigned int>(cluster->m_i0))
+@@ -516,7 +563,7 @@ bool BotNavigation::updatePath(Vec2& point, bool& arrived, bool& direct, float d
+                 trim = false;
+         }
+     }
+-    if (trim && static_cast<unsigned int>(cluster->m_i0) + 1 <= cluster->m_nodes.size() && !m_polygonSearchPending)
++    if (m_quadTree && trim && static_cast<unsigned int>(cluster->m_i0) + 1 <= cluster->m_nodes.size() && !m_polygonSearchPending)
+     {
+         // keep at most ten points ahead and search the rest again
+         m_polygonSearchPending = true;
+@@ -526,7 +573,7 @@ bool BotNavigation::updatePath(Vec2& point, bool& arrived, bool& direct, float d
+         m_navigationPoints.resize(keep, NavigationPoint());
+     }
+ 
+-    if (!m_flag195)
++    if (m_quadTree && !m_flag195)
+     {
+         if (m_int56 != 2 && (!m_polygonSearchPending || static_cast<unsigned int>(m_int56) > 1))
+             return false;
+@@ -680,7 +727,8 @@ bool BotNavigation::checkArrivedAtPoint(float)
+     if (m_navigationPoints.empty())
+         return false;
+     const NavigationPoint& p = m_navigationPoints[m_currentPoint];
+-    if (!(std::fabs(position.y - p.m_position.y) <= 3.0f))
++    const float maxVert = m_quadTree ? 3.0f : 12.0f;
++    if (!(std::fabs(position.y - p.m_position.y) <= maxVert))
+         return false;
+     float distance = soldierMinDist;
+     if (!m_updateSpaceLeftAndRight)
+@@ -1109,7 +1157,7 @@ void BotNavigation::updateNavPoints()
+     static float minClearanceVehicle;
+ 
+     Information* const info = informationManager->getInformation(m_bot->getCurrentEquipment());
+-    if (!info || !info->getMobile() || m_int56 != 2)
++    if (!m_quadTree || !info || !info->getMobile() || m_int56 != 2)
+         return;
+     if (info->getMobile()->getLastValidPosition().polygon == 0xFFFFFFFFu)
+         return;
+@@ -1196,8 +1244,12 @@ void BotNavigation::updateClosestDistance()
+ // ELF 0x1927A0 (130 bytes): a point on a missing or non-walkable (material 0) polygon.
+ bool BotNavigation::hasIllegalPath()
+ {
++    if (!m_quadTree)
++        return false;
+     for (unsigned int i = 0; i < m_navigationPoints.size(); ++i)
+     {
++        if (m_navigationPoints[i].m_polygon < 0)
++            continue;
+         const Polygon* const polygon = m_quadTree->getPolygon(static_cast<unsigned int>(m_navigationPoints[i].m_polygon));
+         if (!polygon || polygon->m_material == 0)
+             return true;
+@@ -1288,7 +1340,7 @@ bool BotNavigation::checkProgress()
+ void BotNavigation::updateSpaceLeftAndRight()
+ {
+     Information* const info = informationManager->getInformation(m_bot->getCurrentEquipment());
+-    if (!info || !info->getMobile() || m_int56 != 2)
++    if (!m_quadTree || !info || !info->getMobile() || m_int56 != 2)
+         return;
+     const IPIMobile::ValidPos& valid = info->getMobile()->getLastValidPosition();
+     if (valid.polygon == 0xFFFFFFFFu)
+diff --git a/Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp b/Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp
+index 7e24568d..06ff8c14 100644
+--- a/Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp
++++ b/Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp
+@@ -863,7 +863,7 @@ bool SquadCoordinator::isValidPosition(SquadMember* member, const Vec3& position
+         mobile->getLastValidPosition();
+         const int equipment = info->getUnit()->getEquipmentType();
+         if (!IAIPathfinding::instance->getPolygon(position, mobile->getVehicleNumber(), polygon, island, equipment))
+-            return false;
++            return true;   // [CHOSEN, not recovered] allow off-navmesh 32/64 goals (direct steering)
+         return IAIPathfinding::instance->isValidPosition(
+             mobile->getVehicleNumber(), info->getUnit()->getEquipmentType(), position, island, true);
+     }
+@@ -873,8 +873,11 @@ bool SquadCoordinator::isValidPosition(SquadMember* member, const Vec3& position
+     const IPIMobile::ValidPos last = mobile->getLastValidPosition();
+     const int equipment = soldier->getUnit()->getEquipmentType();
+     if (!IAIPathfinding::instance->getPolygon(position, mobile->getVehicleNumber(), polygon, island, equipment))
+-        return false;
+-    if (last.island == static_cast<unsigned int>(-1) || island != last.island)
++        return true;       // [CHOSEN, not recovered] allow off-navmesh 32/64 goals (direct steering)
++    if (last.island == static_cast<unsigned int>(-1))
++        return IAIPathfinding::instance->isValidPosition(
++            mobile->getVehicleNumber(), soldier->getUnit()->getEquipmentType(), position, island, true);
++    if (island != last.island)
+         return false;
+     return IAIPathfinding::instance->isValidPosition(
+         mobile->getVehicleNumber(), soldier->getUnit()->getEquipmentType(), position, last.island, true);
 diff --git a/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp b/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp
 index 31dc5cbf..2a45ff2f 100644
 --- a/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp

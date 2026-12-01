@@ -6,7 +6,7 @@ import Foundation
 /// control point's own ObjectTemplate.controlPointId, appends them to server.zip in place, and
 /// updates Info/*.desc + menu map PNGs. Zero third-party dependencies (uses Compression + libz).
 enum MapSizes {
-    private static let doneMarker = ".mapsizes-v7"
+    private static let doneMarker = ".mapsizes-v8"
     static let generatedTag = "generated from the control points (OpenBF2 iOS port)"
     private static let sizes = ["16", "32", "64"]
 
@@ -261,8 +261,10 @@ enum MapSizes {
 
         var out = "rem *** Create strategic areas ***\r\nrem \(generatedTag)\r\n"
         for i in 0..<n {
+            // AIStrategicObjectManager::addNeighbour rejects edges whose areas have different
+            // layer tags; keep every generated area in a mode on layer 1 so 32/64 graphs connect.
             out += "aiStrategicArea.createFromControlPoint \(names[i]) \(ids[i]) 50\r\n"
-            out += "aiStrategicArea.layer \(layers[i])\r\n\r\n"
+            out += "aiStrategicArea.layer 1\r\n\r\n"
         }
         for i in 0..<n {
             let p = positions[i]

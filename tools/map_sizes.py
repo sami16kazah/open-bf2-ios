@@ -22,7 +22,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-MARK = ".mapsizes-v7"
+MARK = ".mapsizes-v8"
 GENERATED = b"generated from the control points (OpenBF2 Android port)"
 SP = {"32": "sp2", "64": "sp3"}          # sp1 (16) ships with the game
 MAPTYPE = re.compile(r"<maptype([^>]*)>(.*?)</maptype>", re.S)
@@ -77,8 +77,9 @@ def strategic_areas(objects):
         for q in sorted((q for q in points if q is not p), key=lambda q: dist(p, q))[:2]:
             links[p[0]].add(q[0]); links[q[0]].add(p[0])
     out = ["rem *** Create strategic areas ***", "rem generated from the control points (OpenBF2 Android port)"]
-    for name, _, layer, cp in points:
-        out += [f"aiStrategicArea.createFromControlPoint {name} {cp} 50", f"aiStrategicArea.layer {layer}", ""]
+    for name, _, _layer, cp in points:
+        # AIStrategicObjectManager::addNeighbour drops links between differing layers; use layer 1.
+        out += [f"aiStrategicArea.createFromControlPoint {name} {cp} 50", "aiStrategicArea.layer 1", ""]
     for name, (x, y, z), _, _ in points:
         out.append(f"aiStrategicArea.setActive {name}")
         out += [f"AIStrategicArea.addNeighbour {n}" for n in sorted(links[name])]
