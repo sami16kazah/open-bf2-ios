@@ -150,10 +150,24 @@ test -f "$MOJO_BLD/libmojoshader.a"
 echo "==> [4/4] Cross-compiling OpenAL Soft ${OPENAL_VER} (CoreAudio) for iOS arm64"
 OAL_BLD="$DEPS_OUT/openal-build"
 if [ ! -f "$DEPS_OUT/libopenal.dylib" ]; then
+    rm -rf "$OAL_BLD"
+    # Apple's iOS SDK provides lock-free atomics via compiler builtins and has no libatomic;
+    # with CMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY, CMake's libatomic probe can false-positive.
+    python3 - "$THIRD_PARTY/openal-soft/CMakeLists.txt" <<'PY'
+import pathlib, re, sys
+p = pathlib.Path(sys.argv[1])
+txt = p.read_text()
+txt = re.sub(r'check_library_exists\s*\(\s*atomic\b[^)]*\)', 'set(HAVE_LIBATOMIC FALSE)', txt, flags=re.I)
+txt = re.sub(r'(?m)^([ \t]*)list\s*\(\s*APPEND\s+EXTRA_LIBS\s+atomic\s*\)', r'\1# iOS has no libatomic', txt)
+txt = re.sub(r'(?m)^([ \t]*)set\s*\(\s*EXTRA_LIBS\s+atomic\s+\$\{EXTRA_LIBS\}\s*\)', r'\1# iOS has no libatomic', txt)
+txt = re.sub(r'\b-latomic\b', '', txt)
+p.write_text(txt)
+PY
     cmake -S "$THIRD_PARTY/openal-soft" -B "$OAL_BLD" -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE="$ROOT/tools/ios.toolchain.cmake" \
         -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_MIN" \
         -DCMAKE_BUILD_TYPE=Release \
+        -DHAVE_LIBATOMIC=0 \
         -DBUILD_SHARED_LIBS=ON \
         -DALSOFT_BACKEND_COREAUDIO=ON \
         -DALSOFT_REQUIRE_COREAUDIO=ON \
